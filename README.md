@@ -1,0 +1,49 @@
+# Live site picture
+
+A service that turns a live sensor feed into alarms, and an operator screen with a live map, the alarm list and a 15-minute timeline. The task is in [`BRIEF.md`](BRIEF.md).
+
+> **Status:** design documents only. The code is not written yet, so the commands below describe the planned setup.
+
+## Run
+
+```sh
+docker compose up
+```
+
+Then open <http://localhost:8000>.
+
+This starts two containers: the replay server, which plays the recorded 20-minute feed as if it were live, and the app, which serves both the API and the UI. The replay clock starts when the app first connects.
+
+### Start again from the beginning
+
+```sh
+docker compose down -v
+docker compose up
+```
+
+Alarms and acknowledgements are stored in SQLite on a Docker volume, and the recording always replays the same 20 minutes. Without `-v`, which removes the volume, a second run shows the first run's alarms next to the new ones, at the same times.
+
+## Develop
+
+Three terminals:
+
+```sh
+python3 replay_server.py                               # the feed, on :8700
+cd backend && uv run uvicorn app.main:app --port 8000  # the API
+cd frontend && npm run dev                             # the UI, on http://localhost:3000
+```
+
+In development the Next.js dev server rewrites `/api` to the backend, so the browser uses the same relative URLs as in the Docker build.
+
+`python3 replay_server.py --speed 10` plays the feed ten times faster.
+
+## Documents
+
+| File | What it covers |
+|---|---|
+| [`DECISIONS.md`](DECISIONS.md) | The decisions made and why, and what was not verified. |
+| [`docs/architecture.md`](docs/architecture.md) | Components, pipeline stages, state, API. |
+| [`docs/data-notes.md`](docs/data-notes.md) | What the provided data contains, with the issues found. |
+| [`docs/backend-patterns.md`](docs/backend-patterns.md) | How the backend code is written. |
+| [`docs/frontend-patterns.md`](docs/frontend-patterns.md) | How the frontend code is written. |
+| [`notebooks/01-data-profiling.ipynb`](notebooks/01-data-profiling.ipynb) | The analysis behind the data notes. |

@@ -13,20 +13,13 @@ react-leaflet, sonner (toasts).
 frontend/
   next.config.ts               # output: "export"; in dev, rewrite /api → FastAPI
   src/
-    app/
+    app/                       # Next.js route files only, no components declared here
       layout.tsx               # html shell, global CSS, <Providers>
-      page.tsx                 # the only route: renders <Screen />
-      providers.tsx            # "use client": QueryProvider + Toaster
-      screen.tsx               # "use client": loads the operator screen in the browser only
-      globals.css
-    api/
-      fetcher.ts               # apiFetch + ApiError
-      query-provider.tsx       # QueryClient + central error toasts
-      site.ts                  # zones, sensors (static)
-      picture.ts               # live picture + snapshot at T
-      alarms.ts                # alarm list + acknowledge
-      events.ts                # SSE: event types, cache updates, useEventStream
+      page.tsx                 # the only route: renders <OperatorScreenLoader />
     components/
+      providers.tsx            # "use client": QueryProvider + Toaster
+      operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
+      operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
       operator-screen.tsx      # the one screen: map | alarm panel, timeline bar, connection banner
       ui/                      # shadcn primitives (Base UI variant)
       map/                     # site-map.tsx, zone-layer.tsx, object-markers.tsx
@@ -34,19 +27,35 @@ frontend/
       timeline/                # timeline-bar.tsx
       connection/              # connection-banner.tsx
     lib/
+      api/                     # the backend client, one module per backend resource
+        fetcher.ts             # apiFetch + ApiError
+        query-provider.tsx     # QueryClient + central error toasts
+        site.ts                # zones, sensors (static)
+        picture.ts             # live picture + snapshot at T
+        alarms.ts              # alarm list + acknowledge
+        events.ts              # SSE: event types, cache updates, useEventStream
       messages.ts              # all user-facing copy, including error copy
       operator.ts              # the operator's name, kept in localStorage
       time.ts                  # site-time formatting, durations
       map-style.ts             # colours and styles for zones, objects, alarms
       utils.ts                 # cn()
+    styles/
+      globals.css              # Tailwind entry + shadcn theme variables, imported once in layout.tsx
 ```
 
 Rules:
 
-- One `api/<resource>.ts` per backend resource, and one `components/<feature>/` folder per feature.
-- Components call hooks from `api/`, never `fetch`, `apiFetch` or `EventSource` directly.
+- `app/` holds Next.js route files only (`layout.tsx`, `page.tsx`). They compose components
+  imported from `components/` and declare none of their own, not even small wrappers or providers.
+- With a static export there are no route handlers, so the backend client lives in `lib/api/`, not in an `api/`
+  folder that reads like Next.js routes.
+- One `lib/api/<resource>.ts` per backend resource, and one `components/<feature>/` folder per feature.
+- A resource's types live in its module, next to the hooks that return them. No shared `types/` folder: it would
+  split each type from its keys and requests, and from the Pydantic schema it mirrors.
+- Components call hooks from `lib/api/`, never `fetch`, `apiFetch` or `EventSource` directly.
 - `components/ui/` holds generic primitives only, with no API calls and no domain logic.
-- Files are kebab-case. A component file exports its component by name, not as a default export.
+- Files are kebab-case. A component file exports its component by name, not as a default export. The only
+  default exports are `page.tsx` and `layout.tsx`, because Next.js requires them.
 - **No geometry in the browser.** Buffers, holes and point-in-zone live in the backend; `/api/site` sends zones
   with buffers already applied. The frontend only draws.
 
@@ -92,32 +101,35 @@ client-side behind one boundary:
 
 ```tsx
 // app/page.tsx
-import { Screen } from "./screen"
+import { OperatorScreenLoader } from "@/components/operator-screen-loader"
 
 export default function Page() {
-  return <Screen />
+  return <OperatorScreenLoader />
 }
 ```
 
 ```tsx
-// app/screen.tsx
+// components/operator-screen-loader.tsx
 "use client"
 
 import dynamic from "next/dynamic"
+import { OperatorScreenSkeleton } from "./operator-screen-skeleton"
 
 // ssr: false is only allowed inside a Client Component, which is why this file exists.
 const OperatorScreen = dynamic(
-  () => import("@/components/operator-screen").then((m) => m.OperatorScreen),
-  { ssr: false, loading: () => <ScreenSkeleton /> },
+  () => import("./operator-screen").then((m) => m.OperatorScreen),
+  { ssr: false, loading: () => <OperatorScreenSkeleton /> },
 )
 
-export function Screen() {
+export function OperatorScreenLoader() {
   return <OperatorScreen />
 }
 ```
 
-- `"use client"` goes in exactly two files, `app/providers.tsx` and `app/screen.tsx`. Everything they import is
-  client code already. (shadcn primitives ship with the directive; leave it.)
+- `"use client"` goes in exactly two files, `components/providers.tsx` and `components/operator-screen-loader.tsx`.
+  Everything they import is client code already. (shadcn primitives ship with the directive; leave it.)
+- The skeleton has its own file so it is in the page's first bundle. Declared inside `operator-screen.tsx`, it
+  would load with the screen it is meant to stand in for.
 - Everything under `operator-screen.tsx` can use `window`, `localStorage` and `EventSource` freely.
 - The exported `index.html` contains the skeleton only. The picture appears once the browser has loaded the
   screen and its first requests return.
@@ -128,7 +140,7 @@ With five endpoints, a codegen step costs more than it saves. Everything about a
 types, keys, requests, hooks.
 
 ```ts
-// api/alarms.ts
+// lib/api/alarms.ts
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "./fetcher"
 
@@ -184,7 +196,7 @@ export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | 
 ```
 
 ```ts
-// api/picture.ts
+// lib/api/picture.ts
 export type PictureObject = {
   id: string
   object_class: ObjectClass
@@ -219,7 +231,7 @@ export function usePicture(atMs: number | null) {
 - A component-specific reaction to success (a toast) goes in `mutate(id, { onSuccess })` at the call site.
   The module only updates the cache.
 
-### The fetcher (`api/fetcher.ts`)
+### The fetcher (`lib/api/fetcher.ts`)
 
 Every failed request becomes one `ApiError` type.
 
@@ -251,7 +263,7 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 URLs are always relative. In production the UI and the API share an origin; in development the rewrite in
 `next.config.ts` forwards `/api` to the backend, so no CORS setup is needed in either case.
 
-## Live data: SSE into the query cache (`api/events.ts`)
+## Live data: SSE into the query cache (`lib/api/events.ts`)
 
 Components never know whether data came from a fetch or a push: SSE events are written into the same cache the
 queries read.
@@ -369,7 +381,7 @@ export const messages = {
 ```
 
 ```tsx
-// api/query-provider.tsx
+// lib/api/query-provider.tsx
 export function toastForError(error: unknown) {
   if (!(error instanceof ApiError)) return toast.error(messages.errors.generic)
   const code = (error.body as { error?: string } | null)?.error
@@ -471,7 +483,8 @@ react-leaflet on Leaflet.
 - **No tile layer.** The site is offline, so there is no basemap to fetch. The map is vector layers only
   (zones, sensors, objects) on a plain background, fitted to the site bounds, with Leaflet's scale control for
   distance. A real site would serve tiles from the local server.
-- Import `leaflet/dist/leaflet.css` once, in `site-map.tsx`.
+- Import `leaflet/dist/leaflet.css` once, in `site-map.tsx`. It is package CSS, so it stays with the map rather
+  than in `styles/`.
 - **Static layers render once.** Zones (with their buffers) and sensors come from `useSite()`; give the layers a
   stable `key` and memoise their style, so a 1 Hz update never rebuilds them. Leaflet draws polygon holes from
   the GeoJSON inner ring natively.
@@ -502,18 +515,22 @@ react-leaflet on Leaflet.
 
 ## Components and primitives
 
+- **Need a UI primitive? Use shadcn.** Before writing a button, input, dialog, popover, slider, tooltip, badge or
+  similar, add the shadcn component (`npx shadcn@latest add <name>`) and build on it. Hand-write a primitive only
+  when shadcn has none, and put it in `components/ui/` under the same rules. Don't add a second component library.
 - shadcn primitives in their Base UI variant go in `components/ui/`, added with the shadcn CLI. Add only what is
-  used (button, badge, slider for the timeline, tooltip).
+  used (button, badge, slider for the timeline, tooltip). Point `tailwind.css` in `components.json` at
+  `src/styles/globals.css`: the CLI defaults to `src/app/globals.css` and would write the theme there.
 - Base UI composes with the `render` prop, never `asChild`. That means `<TooltipTrigger render={<Button />}>`.
   Generic shadcn examples are written for Radix and are wrong here.
-- Don't add `"use client"` to your own components: the two boundary files in `app/` already cover them.
+- Don't add `"use client"` to your own components: the two boundary files already cover them.
 
-## Providers (`app/layout.tsx`, `app/providers.tsx`)
+## Providers (`app/layout.tsx`, `components/providers.tsx`)
 
 ```tsx
 // app/layout.tsx
-import "./globals.css"
-import { Providers } from "./providers"
+import "@/styles/globals.css"
+import { Providers } from "@/components/providers"
 
 export const metadata = { title: "Site picture" }
 
@@ -529,7 +546,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 ```
 
 ```tsx
-// app/providers.tsx
+// components/providers.tsx
 "use client"
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -553,5 +570,5 @@ Vitest + Testing Library in jsdom, set up as in the Next.js Vitest guide (`@vite
 - **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms`, `applyEvent` (on a real `QueryClient`),
   the time formatters, `toastForError` (one case per status and error code).
 - **Components that branch**: the alarm list (loading, empty, acked vs not), the connection banner (live,
-  reconnecting, stale). Mock the hook from `api/<resource>.ts` (`vi.mock("@/api/alarms")`), not `fetch`, and
+  reconnecting, stale). Mock the hook from `lib/api/<resource>.ts` (`vi.mock("@/lib/api/alarms")`), not `fetch`, and
   assert on what the operator sees.

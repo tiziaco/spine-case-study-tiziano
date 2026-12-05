@@ -1,0 +1,140 @@
+{
+  "site": {
+    "name": "Site Delta (synthetic)",
+    "timezone": "Europe/Berlin"
+  },
+  "sensors": [
+    {
+      "id": "tower-n",
+      "kind": "camera",
+      "name": "Tower N",
+      "lat": 48.3139174,
+      "lon": 11.9172,
+      "mast_height_m": 18,
+      "camera": "thermal, 360° (four fixed sectors)",
+      "update_hz": 1,
+      "clock": "PTP (GPS-disciplined grandmaster)",
+      "detects": [
+        "drone",
+        "person",
+        "vehicle",
+        "bird",
+        "unknown"
+      ],
+      "detection_range_m": {
+        "person": 1000,
+        "vehicle": 1200,
+        "drone": 800,
+        "bird": 500,
+        "unknown": 700
+      },
+      "position_accuracy": "bearing ±0.15°; range ±(1.5 m + 1 %) on the ground, ±(2 m + 6 %) for airborne objects"
+    },
+    {
+      "id": "tower-e",
+      "kind": "camera",
+      "name": "Tower E",
+      "lat": 48.3115792,
+      "lon": 11.9242103,
+      "mast_height_m": 18,
+      "camera": "thermal, 360° (four fixed sectors)",
+      "update_hz": 1,
+      "clock": "PTP (GPS-disciplined grandmaster)",
+      "detects": [
+        "drone",
+        "person",
+        "vehicle",
+        "bird",
+        "unknown"
+      ],
+      "detection_range_m": {
+        "person": 1000,
+        "vehicle": 1200,
+        "drone": 800,
+        "bird": 500,
+        "unknown": 700
+      },
+      "position_accuracy": "bearing ±0.15°; range ±(1.5 m + 1 %) on the ground, ±(2 m + 6 %) for airborne objects"
+    },
+    {
+      "id": "tower-s",
+      "kind": "camera",
+      "name": "Tower S",
+      "lat": 48.3081618,
+      "lon": 11.9172,
+      "mast_height_m": 18,
+      "camera": "thermal, 360° (four fixed sectors)",
+      "update_hz": 1,
+      "clock": "PTP (GPS-disciplined grandmaster)",
+      "detects": [
+        "drone",
+        "person",
+        "vehicle",
+        "bird",
+        "unknown"
+      ],
+      "detection_range_m": {
+        "person": 1000,
+        "vehicle": 1200,
+        "drone": 800,
+        "bird": 500,
+        "unknown": 700
+      },
+      "position_accuracy": "bearing ±0.15°; range ±(1.5 m + 1 %) on the ground, ±(2 m + 6 %) for airborne objects"
+    },
+    {
+      "id": "tower-w",
+      "kind": "camera",
+      "name": "Tower W",
+      "lat": 48.3113993,
+      "lon": 11.9101897,
+      "mast_height_m": 18,
+      "camera": "thermal, 360° (four fixed sectors)",
+      "update_hz": 1,
+      "clock": "PTP (GPS-disciplined grandmaster)",
+      "detects": [
+        "drone",
+        "person",
+        "vehicle",
+        "bird",
+        "unknown"
+      ],
+      "detection_range_m": {
+        "person": 1000,
+        "vehicle": 1200,
+        "drone": 800,
+        "bird": 500,
+        "unknown": 700
+      },
+      "position_accuracy": "bearing ±0.15°; range ±(1.5 m + 1 %) on the ground, ±(2 m + 6 %) for airborne objects"
+    },
+    {
+      "id": "rf-1",
+      "kind": "rf",
+      "name": "RF-1",
+      "lat": 48.3075323,
+      "lon": 11.9151778,
+      "range_m": 3000.0,
+      "update_hz": 2,
+      "position_accuracy_m": 15.0,
+      "detects": [
+        "drone"
+      ],
+      "clock": "GPS"
+    },
+    {
+      "id": "rf-2",
+      "kind": "rf",
+      "name": "RF-2",
+      "lat": 48.3075323,
+      "lon": 11.9205703,
+      "range_m": 3000.0,
+      "update_hz": 2,
+      "position_accuracy_m": 15.0,
+      "detects": [
+        "drone"
+      ],
+      "clock": "NTP (not verified on site)"
+    }
+  ]
+}

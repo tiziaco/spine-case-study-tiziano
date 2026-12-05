@@ -1,0 +1,144 @@
+{
+  "type": "FeatureCollection",
+  "name": "Site Delta (synthetic)",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "restricted-core",
+        "name": "Restricted core",
+        "alarm_classes": [
+          "drone",
+          "person"
+        ],
+        "buffer_m": 0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              11.9145037,
+              48.309151
+            ],
+            [
+              11.9198963,
+              48.309151
+            ],
+            [
+              11.9198963,
+              48.311849
+            ],
+            [
+              11.9145037,
+              48.311849
+            ],
+            [
+              11.9145037,
+              48.309151
+            ]
+          ],
+          [
+            [
+              11.9180089,
+              48.3113993
+            ],
+            [
+              11.9190874,
+              48.3113993
+            ],
+            [
+              11.9190874,
+              48.3106799
+            ],
+            [
+              11.9180089,
+              48.3106799
+            ],
+            [
+              11.9180089,
+              48.3113993
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "fuel-store",
+        "name": "Fuel store",
+        "alarm_classes": [
+          "drone",
+          "person"
+        ],
+        "buffer_m": 0
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              11.9239407,
+              48.3142771
+            ],
+            [
+              11.9259629,
+              48.3142771
+            ],
+            [
+              11.9259629,
+              48.3131979
+            ],
+            [
+              11.9239407,
+              48.3131979
+            ],
+            [
+              11.9239407,
+              48.3142771
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "north-approach",
+        "name": "North approach",
+        "alarm_classes": [
+          "drone"
+        ],
+        "buffer_m": 75
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              11.9145037,
+              48.3149966
+            ],
+            [
+              11.9198963,
+              48.3149966
+            ],
+            [
+              11.9198963,
+              48.3163455
+            ],
+            [
+              11.9145037,
+              48.3163455
+            ],
+            [
+              11.9145037,
+              48.3149966
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

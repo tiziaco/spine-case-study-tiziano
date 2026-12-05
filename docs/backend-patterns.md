@@ -1,0 +1,488 @@
+# Backend patterns
+
+FastAPI, async SQLAlchemy, SQLite. Adapted from the Genie Platform server to this case study: most of the work
+is a long-running pipeline fed by a live stream, not request/response CRUD. What the app does is in
+[`architecture.md`](architecture.md); this file is how the code is written.
+
+## Structure
+
+```
+backend/
+  app/
+    main.py                  # app, lifespan (engine, live state, background tasks), handler registration
+    config.py                # Settings, read from env
+    db/
+      engine.py              # engine, session factory, SQLite pragmas
+      session.py             # DbSession (requests) + transaction() (background tasks)
+    exceptions/
+      base.py                # ServiceError + category classes
+      handlers.py            # the three handlers
+    models/                  # SQLAlchemy tables: Alarm, Ack
+    schemas/                 # Pydantic: API responses, SSE payloads, ErrorResponse
+    pipeline/                # pure domain logic: no I/O, no DB, no asyncio
+      parse.py               # line → message, bad lines counted
+      clean.py               # validate, repair, dedup, revisions
+      tracks.py              # track store + 15-min history buffer
+      correlate.py           # sensor tracks → objects
+      zones.py               # zone geometry, point-in-zone
+      alarms.py              # alarm state machine → AlarmChange
+      health.py              # sensor liveness
+      live.py                # LiveState: wires the stages, owns all in-memory state
+    services/
+      alarms/                # service.py, repository.py, exceptions.py, __init__.py
+      picture/               # snapshot at T from LiveState + active alarms; no repository
+    runtime/
+      ingest.py              # stream reader, reconnect loop
+      ticker.py              # 1 Hz: persist alarm changes, publish SSE
+      broadcaster.py         # SSE fan-out
+    api/
+      deps.py                # DbSession, Live, Broadcaster dependencies
+      router.py              # mounts route files under /api
+      routes/                # site.py, snapshot.py, alarms.py, events.py, health.py
+  tests/
+```
+
+### Rules
+
+- Imports go downward only: `api` → `services` → `models` / `db` / `pipeline`. `runtime` → `services` / `pipeline`.
+  Everything may import `exceptions` and `config`.
+- **`pipeline/` imports nothing from the app** except its own modules (stdlib, shapely, pyproj only). It is
+  plain classes and functions: state in, state and results out. That is what makes it testable from `replay.txt`.
+- A service's repository is private to it. `picture` calls `alarm_service`, never `alarm_repository`.
+- Routes import from the service package root: `from app.services.alarms import alarm_service, AlarmNotFoundError`.
+- Services call each other in one direction only: `picture` → `alarms`, never back.
+- `models/` stays shared: one place that imports every table for `create_all`.
+
+## Configuration (`config.py`)
+
+One `Settings` class for the whole app. It sits at the top of `app/`, not in `db/`, because the ingest and the
+pipeline need it as much as the engine does.
+
+```python
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="APP_")
+
+    stream_url: str = "http://127.0.0.1:8700/stream"
+    database_url: str = "sqlite+aiosqlite:///./var/app.db"
+    data_dir: Path = Path("data")            # site.geojson, sensors.json
+    history_window_s: int = 900              # the timeline's 15 minutes
+    tick_interval_s: float = 1.0             # SSE publish + alarm persist cadence
+    ingest_enabled: bool = True              # off in API tests
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+```
+
+## Time
+
+- **Domain time is sensor time**: `ts` as integer epoch milliseconds (`EpochMs = int`), everywhere in
+  `pipeline/`, in alarm columns and in API payloads.
+- **"Now" is the picture clock**: `live.now_ms`, the latest sensor time processed. Never `datetime.now()` in
+  domain code. Under `--speed 10`, wall time would make the 15-minute window and every "since" wrong, and tests
+  would stop being deterministic.
+- **Wall-clock time only for real-world facts**: the moment an operator acknowledged. An ack stores both:
+  `acked_at` (UTC wall clock, the audit record) and `acked_at_ms` (picture clock, to place it on the timeline).
+- SQLite returns `DateTime(timezone=True)` without tzinfo: store UTC, attach `timezone.utc` on read.
+
+## Live state and concurrency
+
+One process, one event loop. Three things run on it: the ingest task, the ticker task and HTTP handlers.
+
+- `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
+  history, dedup keys, sensor health, pending alarm changes, counters.
+- **Only the ingest task mutates it**, through synchronous methods (`live.ingest(line)`). Handlers and the
+  ticker only read. Since a sync method never yields to the loop, nobody sees a half-applied message: no locks.
+- Never `await` in the middle of a mutation, and never do blocking work on the loop (prepared shapely
+  geometries keep zone checks in microseconds).
+
+## Background tasks (`runtime/`)
+
+Started in the lifespan, cancelled on shutdown. A task that dies must be loud, not silent.
+
+```python
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    engine = create_engine(settings.database_url)
+    await check_connection(engine)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    app.state.session_factory = create_session_factory(engine)
+    app.state.live = LiveState.load(settings)
+    app.state.broadcaster = Broadcaster()
+
+    tasks: list[asyncio.Task] = []
+    if settings.ingest_enabled:
+        tasks = [
+            asyncio.create_task(run_ingest(settings, app.state.live), name="ingest"),
+            asyncio.create_task(run_ticker(settings, app.state), name="ticker"),
+        ]
+        for task in tasks:
+            task.add_done_callback(log_task_exit)   # logs an exception if a task ever ends
+    yield
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await engine.dispose()
+```
+
+### Ingest: reconnect forever, never crash
+
+```python
+async def run_ingest(settings: Settings, live: LiveState) -> None:
+    backoff = 1.0
+    timeout = httpx.Timeout(10.0)   # also a read timeout: 10 s without a line = stalled feed
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        while True:
+            try:
+                async with client.stream("GET", settings.stream_url) as response:
+                    response.raise_for_status()
+                    live.stream_connected()
+                    backoff = 1.0
+                    async for line in response.aiter_lines():
+                        live.ingest(line)
+            except httpx.HTTPError as e:
+                logger.warning("stream_disconnected", extra={"error": type(e).__name__})
+            live.stream_disconnected()
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 30.0)
+```
+
+Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health` and the UI banner.
+
+### Ticker: persist, then publish
+
+Every `tick_interval_s`: take the pending alarm changes from `LiveState`, write them in one transaction, then
+publish. Persisting per tick (not per message) keeps writes at ~1/s.
+
+- **Publish after commit**, so a client never sees an alarm the DB doesn't have.
+- **SSE alarm payloads are read back from the DB**, never built from pipeline state: the pipeline knows nothing
+  about acks, and a pipeline-built record would overwrite an ack on every client.
+- **A failed write keeps the changes pending** and retries next tick. An alarm is never dropped.
+- The loop body catches `Exception`, logs it and continues. `CancelledError` is not an `Exception`, so shutdown still works.
+
+### Broadcaster (`runtime/broadcaster.py`)
+
+One bounded queue per SSE client. Publishing never blocks: a client that can't keep up is dropped, and its
+`EventSource` reconnects and re-snapshots.
+
+```python
+class Broadcaster:
+    def __init__(self, max_queue: int = 64) -> None:
+        self._clients: set[asyncio.Queue[str | None]] = set()
+        self._max_queue = max_queue
+
+    def subscribe(self) -> asyncio.Queue[str | None]:
+        queue: asyncio.Queue[str | None] = asyncio.Queue(self._max_queue)
+        self._clients.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue[str | None]) -> None:
+        self._clients.discard(queue)
+
+    def publish(self, event: str, payload: BaseModel) -> None:
+        message = f"event: {event}\ndata: {payload.model_dump_json()}\n\n"
+        for queue in list(self._clients):
+            try:
+                queue.put_nowait(message)
+            except asyncio.QueueFull:
+                self._drop(queue)
+
+    def _drop(self, queue: asyncio.Queue[str | None]) -> None:
+        self._clients.discard(queue)
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(None)   # tells the stream to end
+        logger.warning("sse_client_dropped")
+```
+
+```python
+# api/routes/events.py
+@router.get("/events")
+async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
+    queue = broadcaster.subscribe()
+
+    async def stream() -> AsyncIterator[str]:
+        try:
+            while True:
+                try:
+                    message = await asyncio.wait_for(queue.get(), timeout=15)
+                except TimeoutError:
+                    yield ": keep-alive\n\n"     # keeps proxies from closing an idle stream
+                    continue
+                if message is None:
+                    return
+                yield message
+        finally:
+            broadcaster.unsubscribe(queue)        # also runs when the client disconnects
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+```
+
+No `Last-Event-ID` replay: a reconnecting client re-reads the snapshot instead.
+
+## Services and repositories
+
+Request path: route → service → repository. Background path: ticker → service → repository.
+
+- Both are stateless classes with `@staticmethod async` methods and a module-level singleton.
+- `session: AsyncSession` is the first parameter on every method that touches the DB.
+- Services decide and raise. They never call `select()`, `session.get()` or `session.execute()`.
+- Repositories own all DB access, return `X | None`, and never raise for "not found".
+- After a write: `flush()` then `refresh()`. Never `commit()`: the session owner does.
+- A route never receives `None`. The service raises first.
+
+```python
+# models/
+class Alarm(Base):
+    __tablename__ = "alarm"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    zone_id: Mapped[str]
+    object_id: Mapped[str]
+    object_class: Mapped[str]
+    opened_at_ms: Mapped[int]
+    last_seen_at_ms: Mapped[int]
+    closed_at_ms: Mapped[int | None]
+    lat: Mapped[float]
+    lon: Mapped[float]
+    ack: Mapped["Ack | None"] = relationship(lazy="joined")   # always loaded with the alarm
+
+
+class Ack(Base):
+    __tablename__ = "ack"
+    alarm_id: Mapped[str] = mapped_column(ForeignKey("alarm.id"), primary_key=True)  # one ack per alarm
+    operator: Mapped[str]
+    acked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    acked_at_ms: Mapped[int]
+```
+
+Acknowledging is idempotent: the first ack wins, a second one (another operator, a double click) gets the
+existing ack back with 200. The race is settled by the database, not by a check-then-insert:
+
+```python
+class AlarmRepository:
+    @staticmethod
+    async def get_by_id(session: AsyncSession, alarm_id: str) -> Alarm | None:
+        return await session.get(Alarm, alarm_id)
+
+    @staticmethod
+    async def insert_ack_if_absent(session: AsyncSession, ack: AckCreate) -> None:
+        stmt = sqlite_insert(Ack).values(**ack.model_dump()).on_conflict_do_nothing(index_elements=[Ack.alarm_id])
+        await session.execute(stmt)
+
+
+class AlarmService:
+    @staticmethod
+    async def acknowledge(session: AsyncSession, alarm_id: str, operator: str, picture_ms: int) -> Alarm:
+        alarm = await alarm_repository.get_by_id(session, alarm_id)
+        if not alarm:
+            raise AlarmNotFoundError(f"Alarm {alarm_id} not found", alarm_id=alarm_id)
+        if alarm.ack is None:
+            await alarm_repository.insert_ack_if_absent(session, AckCreate(
+                alarm_id=alarm_id, operator=operator, acked_at=datetime.now(UTC), acked_at_ms=picture_ms))
+            await session.refresh(alarm, attribute_names=["ack"])
+        return alarm
+```
+
+A closed alarm can still be acknowledged: the object left, but the operator still has to say they saw it.
+
+The route publishes the result **after** the commit, with a background task (it runs after the response,
+and so after the session dependency has committed):
+
+```python
+@router.post("/alarms/{alarm_id}/ack")
+async def acknowledge(alarm_id: str, body: AckRequest, session: DbSession, live: Live,
+                      broadcaster: BroadcasterDep, background: BackgroundTasks) -> AlarmOut:
+    alarm = AlarmOut.model_validate(
+        await alarm_service.acknowledge(session, alarm_id, body.operator, live.now_ms))
+    background.add_task(broadcaster.publish, "alarm", alarm)
+    return alarm
+```
+
+`body.operator` is whatever the client sends: the UI assumes an operator is already signed in. With real auth
+it would come from the token, not the body.
+
+## Database
+
+### Engine (`db/engine.py`)
+
+```python
+def create_engine(database_url: str) -> AsyncEngine:
+    engine = create_async_engine(database_url)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")    # off by default in SQLite
+        cur.execute("PRAGMA journal_mode=WAL")   # readers don't block the writer
+        cur.execute("PRAGMA busy_timeout=5000")  # wait 5s on a lock instead of failing
+        cur.close()
+
+    return engine
+
+
+async def check_connection(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+```
+
+No migrations: `create_all` in the lifespan. Two writers at most (ticker, ack route), both short: WAL plus
+`busy_timeout` is enough.
+
+### Two ways to own a transaction (`db/session.py`)
+
+**Requests**: one transaction per request. `get_db_session` yields a session, commits after the route returns,
+and translates driver errors:
+
+| SQLAlchemy | Raised as | Status |
+|---|---|---|
+| `IntegrityError` | `DatabaseConflictError` | 409 |
+| `OperationalError` (incl. `database is locked`) | `DatabaseConnectionError` | 503 |
+| `DBAPIError` | `DatabaseError` | 500 |
+| `ServiceError` / `RequestValidationError` | re-raised unchanged | — |
+
+```python
+async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
+    session = request.app.state.session_factory()
+    try:
+        yield session
+        await session.commit()
+    except IntegrityError as e:
+        await session.rollback()
+        logger.error("database_integrity_error")  # never str(e): it carries the offending values
+        raise DatabaseConflictError("Database constraint violation") from e
+    except OperationalError as e:
+        await session.rollback()
+        logger.exception("database_operational_error")
+        raise DatabaseConnectionError("Database connection or operational error") from e
+    except DBAPIError as e:
+        await session.rollback()
+        logger.exception("database_api_error")
+        raise DatabaseError("Database API error") from e
+    except (ServiceError, RequestValidationError):
+        await session.rollback()
+        raise
+    except Exception:
+        await session.rollback()
+        logger.exception("database_session_error")
+        raise
+    finally:
+        await session.close()
+
+
+DbSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
+```
+
+`scope="function"` runs the commit before the response is sent. With the default scope, a 200 can go out
+before a failed commit.
+
+**Background tasks**: no request, so no dependency. The ticker opens its own transaction:
+
+```python
+@asynccontextmanager
+async def transaction(session_factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
+    async with session_factory() as session, session.begin():   # commits on exit, rolls back on error
+        yield session
+```
+
+Don't catch SQLAlchemy errors in services or repositories; the session owner does.
+
+## Exceptions
+
+Three levels: base → category → service-specific.
+
+```python
+# exceptions/base.py
+class ServiceError(Exception):
+    status_code = 500
+    error_code = "INTERNAL_ERROR"
+
+    def __init__(self, message: str, **context):
+        self.message = message
+        self.context = context  # goes to logs and to the response's `details`
+        super().__init__(message)
+
+
+class NotFoundError(ServiceError):       status_code = 404; error_code = "NOT_FOUND"
+class ConflictError(ServiceError):       status_code = 409; error_code = "CONFLICT"
+class ValidationError(ServiceError):     status_code = 422; error_code = "VALIDATION_ERROR"
+class DatabaseError(ServiceError):       status_code = 500; error_code = "DATABASE_ERROR"
+class DatabaseConflictError(DatabaseError):   status_code = 409; error_code = "DATABASE_CONFLICT"
+class DatabaseConnectionError(DatabaseError): status_code = 503; error_code = "DATABASE_CONNECTION_ERROR"
+```
+
+```python
+# services/alarms/exceptions.py
+class AlarmNotFoundError(NotFoundError):
+    error_code = "ALARM_NOT_FOUND"
+
+# services/picture/exceptions.py
+class SnapshotOutOfRangeError(ValidationError):   # T older than the 15-min window, or in the future
+    error_code = "SNAPSHOT_OUT_OF_RANGE"
+```
+
+- A service exception sets only `error_code`. The status comes from its category.
+- `error_code` is SCREAMING_SNAKE_CASE.
+- Context goes in as kwargs: `AlarmNotFoundError("...", alarm_id=alarm_id)`.
+- **The pipeline never raises on bad data.** A malformed or implausible message is counted and skipped (or
+  repaired); it never reaches the exception handlers. Exceptions are for API callers.
+
+## Error handling (`exceptions/handlers.py`)
+
+Registered in `main.py`, most specific first:
+
+1. `ServiceError` → `ErrorResponse {error, message, details}` with `exc.status_code`. 5xx logs with
+   `logger.exception`, 4xx with `logger.warning`, both passing `exc.context` via `extra=`.
+2. `RequestValidationError` → 422 with `[{field, message}]`.
+3. `Exception` → catch-all: log the traceback, return a generic 500 that hides the cause.
+
+```python
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(ServiceError, service_exception_handler)
+app.add_exception_handler(Exception, global_exception_handler)
+```
+
+## Logging
+
+Stdlib, one logger per file:
+
+```python
+logger = logging.getLogger(__name__)
+logger.info("alarm_opened", extra={"alarm_id": alarm.id, "zone_id": alarm.zone_id})
+```
+
+- Event names are snake_case; data goes in `extra`, never in an f-string. `logging.basicConfig(level=logging.INFO)` once in `main.py`.
+- **No per-message logs at INFO.** At ~50 msg/s they bury everything else. Data-quality events (bad line,
+  repaired swap, duplicate, superseded revision) increment counters on `LiveState`; `/api/health` exposes them and
+  the ticker logs a `pipeline_stats` summary every 60 s.
+- Log state changes, not states: `alarm_opened`, `alarm_closed`, `sensor_silent`, `stream_disconnected`.
+
+## Testing
+
+pytest + pytest-asyncio.
+
+- **Pipeline stages**: unit tests with hand-written messages for each data issue in `data-notes.md`
+  (swapped lat/lon, duplicate with the broken copy first, `rev: 1`, track ID reuse, the zone hole, the buffer).
+- **Replay end-to-end**: feed `data/replay.txt` through `LiveState` in arrival order, synchronously: no HTTP, no
+  sleeping. Assert the alarms opened against the ground-truth intrusions table in `data-notes.md` (zone, class,
+  start within a tolerance) and that each intrusion opens exactly one alarm, not one per sensor.
+- **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`, and `LiveState`
+  built in a fixture from a slice of the replay. Call routes with `httpx.AsyncClient(transport=ASGITransport(app))`.
+
+```python
+engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+```

@@ -3,3 +3,13 @@ name = "spine-case-study"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = []
+
+[dependency-groups]
+dev = [
+    "jupyterlab>=4.6.7",
+    "matplotlib>=3.11.2",
+    "nbformat>=5.11.1",
+    "pandas>=3.1.2",
+    "pyproj>=3.8.0",
+    "shapely>=2.2.0",
+]

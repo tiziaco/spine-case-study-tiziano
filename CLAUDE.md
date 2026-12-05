@@ -1,0 +1,67 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A hiring case study ("Live site picture", task in `BRIEF.md`): a service that consumes a live sensor feed, raises zone-intrusion alarms, and serves an operator UI (live map, alarm list with acknowledge, 15-minute timeline). The candidate will walk through the code in an interview, so prefer small, explainable code over breadth.
+
+**Current state: design documents only.** `backend/`, `frontend/`, `Dockerfile` and `docker-compose.yml` do not exist yet. The design is fixed in these docs, which are the source of truth. Read the relevant one before writing code, and update it (or `DECISIONS.md`) when a decision changes:
+
+| File | Read it for |
+|---|---|
+| `DECISIONS.md` | Stack, storage, transport choices and why; **What I did not verify** (a required hand-in section) |
+| `docs/architecture.md` | Pipeline stages, state, API endpoints, SSE events, planned layout |
+| `docs/data-notes.md` | Data issues `#1`–`#13` and the ground-truth intrusion table used by tests |
+| `docs/backend-patterns.md` | Backend structure, layering rules, ticker/broadcaster/session code patterns |
+| `docs/frontend-patterns.md` | Frontend structure, static-export constraints, TanStack Query + SSE patterns |
+
+Provided materials that must not be modified: `replay_server.py`, `data/replay.txt`, `data/site.geojson`, `data/sensors.json`.
+
+## Commands
+
+Available now (root uv project, Python 3.13, dev group = profiling deps only):
+
+```sh
+uv sync                                  # install profiling deps (pandas, shapely, pyproj, jupyterlab)
+uv run jupyter lab                       # notebooks/01-data-profiling.ipynb backs docs/data-notes.md
+python3 replay_server.py                 # NDJSON feed at http://127.0.0.1:8700/stream (stdlib only)
+python3 replay_server.py --speed 10      # 10x faster; also --start-at <s>, --port, --host
+curl -s 127.0.0.1:8700/status            # replay position
+```
+
+The replay clock starts on the **first** client connection and never rewinds; restart the server to replay from the start. A reconnecting client misses what was sent while away. After the recording ends the server accepts connections and closes them with no data.
+
+Planned (per `README.md`, once code exists):
+
+```sh
+docker compose up                                      # replay + app on http://localhost:8000
+docker compose down -v                                 # -v wipes the SQLite volume (alarms/acks)
+cd backend && uv run uvicorn app.main:app --port 8000  # API (dev)
+cd frontend && npm run dev                             # UI on :3000, rewrites /api → :8000
+cd frontend && npm run build                           # next build: the real check that static export works
+```
+
+Tests: backend pytest + pytest-asyncio in `backend/tests/`; frontend Vitest + Testing Library (jsdom).
+
+## Architecture (big picture)
+
+One FastAPI process, one asyncio event loop, serving `/api/*` **and** the Next.js static export (`frontend/out` → `static_dir`, mounted last at `/`). No Node server, no proxy, no CORS at runtime. The site is **offline**: no map tiles, CDN assets or external URLs; the UI uses relative URLs only.
+
+Data flow: `replay_server /stream` → `runtime/ingest.py` → `LiveState.ingest(line)` (runs the pure pipeline: parse → clean/dedup/revision → track store + 15-min history → correlate → zones → alarm state machine) → pending `AlarmChange`s → `runtime/ticker.py` (1 Hz) persists to SQLite then publishes SSE via `runtime/broadcaster.py` → browser writes SSE events into the TanStack Query cache.
+
+Invariants that span several files and are easy to break:
+
+- **`pipeline/` is pure**: no I/O, DB, asyncio or app imports (stdlib, shapely, pyproj only). It never raises on bad data; it counts, repairs or skips. This is what makes it testable by feeding `data/replay.txt` lines directly.
+- **No locks, by construction**: only the ingest task mutates `LiveState`, via synchronous methods. Never `await` mid-mutation or block the loop.
+- **Time**: domain time is sensor `ts` as integer epoch ms. "Now" is `live.now_ms` (picture clock), never `datetime.now()` / `Date.now()`, so `--speed 10` and tests stay correct. Wall clock is used only for `acked_at` (audit), stored alongside `acked_at_ms`.
+- **The ticker is the only publisher of `alarm` SSE events**, and only after commit, reading the row back from the DB (pipeline state knows nothing about acks). The ack route adds the id to `app.state.changed_alarms` via a background task after its commit; it does not publish.
+- **Ack is idempotent** via `INSERT … ON CONFLICT DO NOTHING`; first ack wins; closed alarms can still be acked.
+- **Layering**: `api` → `services` → `models`/`db`/`pipeline`; `runtime` → `services`/`pipeline`. A service's repository is private to it; `picture` → `alarms`, never back. Services never touch the session directly; repositories never commit.
+- **Correlation is required**: each real intrusion is seen by 3–6 sensors with separate per-sensor `track_id`s. One intrusion must open exactly one alarm.
+- **No geometry in the browser**: buffers (metric, UTM 32N), polygon holes and point-in-zone live in the backend; `/api/site` sends zones with buffers applied.
+- **Frontend**: `"use client"` only in `app/providers.tsx` and `app/screen.tsx` (screen loaded with `ssr: false`). Components use hooks from `src/api/<resource>.ts`, never `fetch`/`EventSource` directly. TS types mirror Pydantic schemas field for field (snake_case); change both in the same commit. `staleTime: Infinity` so refetches never overwrite newer SSE data. Server error text never reaches the UI; copy lives in `lib/messages.ts`. shadcn uses the **Base UI** variant (`render` prop, not `asChild`). Times shown in site timezone with UTC offset (the recording crosses a DST change).
+
+## Data gotchas (details in `docs/data-notes.md`)
+
+Truncated JSON lines; `rf-2` switches `ts` to float seconds after its reboot and runs ~2 s ahead; swapped `lat`/`lon` frames (repair, don't drop); duplicate `msg_id`s where the first copy may be broken (keep first **valid** copy); `rev` corrections; out-of-order delivery (order by `ts`); sensors going silent without heartbeats; `track_id` reuse after silence (expire silent tracks). The replay end-to-end test asserts alarms against the ground-truth intrusion table in that file.

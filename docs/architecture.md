@@ -12,13 +12,9 @@ Why these choices: [`DECISIONS.md`](../DECISIONS.md). What the data looks like: 
                                │                 history buffer                          SQLite             │
                                │                  (15 min, RAM)                    (alarms, acks)           │
                                │                        └──────────────┬───────────────────┘                 │
-                               │                          broadcaster (SSE) · REST API                       │
+                               │            broadcaster (SSE) · REST API · static files (exported UI)        │
                                └──────────────────────────────────────────────┬───────────────────────────────┘
-                                                                              │ /api/*  (SSE unbuffered)
-                               ┌──────────────── frontend (nginx) ────────────┴───────────────┐
-                               │  serves the built React SPA  ·  proxies /api to the backend  │
-                               └──────────────────────────────────────────────┬───────────────┘
-                                                                              │ one origin
+                                                                              │ one origin:  /  and  /api/*
                                                                        ┌──────▼──────┐
                                                                        │   browser   │
                                                                        │ map · alarms│
@@ -26,7 +22,8 @@ Why these choices: [`DECISIONS.md`](../DECISIONS.md). What the data looks like: 
                                                                        └─────────────┘
 ```
 
-The browser talks to one origin (nginx): static files and `/api` come from the same host, so there is no CORS.
+The browser talks to one origin, the backend: the exported UI and `/api` come from the same process, so there is
+no CORS and no proxy between the browser and the SSE stream.
 
 Backend: single asyncio process. The ingest task, the 1 Hz publisher and HTTP handlers share one event loop, so the
 in-memory state needs no locks. Processing per message is cheap (prepared shapely geometries), well within
@@ -91,16 +88,19 @@ SSE events:
 
 ## Frontend
 
-React + TypeScript (Vite), Leaflet for the map, TanStack Query for server state.
+Next.js (App Router, static export) with React + TypeScript, Leaflet for the map, TanStack Query for server state.
+The build produces plain files; the screen itself runs only in the browser.
 
-- **Map:** zones (with holes and buffers drawn), sensors, live objects; alarmed objects highlighted.
+- **Map:** zones (with holes and buffers drawn), sensors, live objects; alarmed objects highlighted. Vector
+  layers only, no tile basemap: the site is offline.
 - **Alarm list:** unacknowledged first, then oldest first; what, zone, since when, where; ack button.
   Stays live in review mode, so looking at the past never hides a new alarm.
 - **Timeline:** slider over the last 15 min. *Live* mode follows SSE; dragging switches to *review* mode and
   renders `GET /api/snapshot?at=T`. One click returns to live.
 
 Connection flow: load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`.
-Subscribing before reading means nothing published in between is lost. Every reconnect repeats the read.
+Every reconnect repeats the read, so a dropped connection never leaves a stale map. One gap remains (an event
+that lands while the read is in flight); it is described in `DECISIONS.md` §3.
 
 **Server state: TanStack Query.** One cache for everything that comes from the backend: REST responses are
 queries, the ack is a mutation, and SSE events are written into the same cache (`setQueryData`), so components
@@ -113,24 +113,21 @@ UI state (live/review mode, scrubber position, selection) stays in React state.
 ```
 backend/app/        FastAPI app: ingest, pipeline stages, services, api
 backend/tests/      stage tests fed from data/replay.txt
-frontend/           Vite + React SPA, Dockerfile (build → nginx), nginx.conf
-docker-compose.yml  replay + backend + frontend
+frontend/           Next.js app, static export (next build → out/)
+Dockerfile          Node stage builds frontend/out; Python stage runs the backend and serves it
+docker-compose.yml  replay + backend
 ```
 
 Code conventions: [`backend-patterns.md`](backend-patterns.md), [`frontend-patterns.md`](frontend-patterns.md).
 
-## Running
+## Services
 
-`docker compose up`, then open `http://localhost:8080`. Three services:
+How to run, reset and develop: [`README.md`](../README.md). Docker Compose starts two services:
 
 | Service | What | Notes |
 |---|---|---|
 | `replay` | `replay_server.py` | Listens on `0.0.0.0` so the backend container can reach it. |
-| `backend` | FastAPI (uvicorn) | Reads the stream from `replay`; SQLite file on a volume. Not exposed to the browser. |
-| `frontend` | nginx | Multi-stage build: Node builds the SPA, nginx serves it and proxies `/api` to `backend`. |
+| `backend` | FastAPI (uvicorn) | Serves the UI and `/api`. Reads the stream from `replay`; SQLite file on a volume. |
 
-The SSE stream works through nginx because the backend sends `X-Accel-Buffering: no` on `/api/events`, which
-turns off nginx's response buffering for that response only.
-
-Development: `uv run` the backend and `npm run dev` the frontend; Vite's dev server proxies `/api` (SSE included)
-in place of nginx.
+The `backend` image is a multi-stage build: a Node stage runs `next build` and produces `frontend/out`, and the
+Python stage copies that folder in and serves it. No Node and no proxy at runtime.

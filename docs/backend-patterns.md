@@ -9,7 +9,7 @@ is a long-running pipeline fed by a live stream, not request/response CRUD. What
 ```
 backend/
   app/
-    main.py                  # app, lifespan (engine, live state, background tasks), handler registration
+    main.py                  # app, lifespan (engine, live state, background tasks), handlers, static UI mount
     config.py                # Settings, read from env
     db/
       engine.py              # engine, session factory, SQLite pragmas
@@ -36,7 +36,7 @@ backend/
       ticker.py              # 1 Hz: persist alarm changes, publish SSE
       broadcaster.py         # SSE fan-out
     api/
-      deps.py                # DbSession, Live, Broadcaster dependencies
+      deps.py                # DbSession, Live, Broadcaster, ChangedAlarms dependencies
       router.py              # mounts route files under /api
       routes/                # site.py, snapshot.py, alarms.py, events.py, health.py
   tests/
@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     stream_url: str = "http://127.0.0.1:8700/stream"
     database_url: str = "sqlite+aiosqlite:///./var/app.db"
     data_dir: Path = Path("data")            # site.geojson, sensors.json
+    static_dir: Path = Path("static")        # the exported UI; absent in dev and tests
     history_window_s: int = 900              # the timeline's 15 minutes
     tick_interval_s: float = 1.0             # SSE publish + alarm persist cadence
     ingest_enabled: bool = True              # off in API tests
@@ -98,8 +99,10 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
-- **Only the ingest task mutates it**, through synchronous methods (`live.ingest(line)`). Handlers and the
-  ticker only read. Since a sync method never yields to the loop, nobody sees a half-applied message: no locks.
+- **Only the ingest task changes the picture**, through synchronous methods (`live.ingest(line)`). Handlers only
+  read. The ticker reads too, with one exception: it removes alarm changes from the pending list once they are
+  committed (also a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
+  message: no locks.
 - Never `await` in the middle of a mutation, and never do blocking work on the loop (prepared shapely
   geometries keep zone checks in microseconds).
 
@@ -119,6 +122,7 @@ async def lifespan(app: FastAPI):
     app.state.session_factory = create_session_factory(engine)
     app.state.live = LiveState.load(settings)
     app.state.broadcaster = Broadcaster()
+    app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
 
     tasks: list[asyncio.Task] = []
     if settings.ingest_enabled:
@@ -147,8 +151,8 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
                 async with client.stream("GET", settings.stream_url) as response:
                     response.raise_for_status()
                     live.stream_connected()
-                    backoff = 1.0
                     async for line in response.aiter_lines():
+                        backoff = 1.0        # reset on data, not on connect
                         live.ingest(line)
             except httpx.HTTPError as e:
                 logger.warning("stream_disconnected", extra={"error": type(e).__name__})
@@ -159,16 +163,59 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
 
 Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health` and the UI banner.
 
+The backoff resets when a line arrives. A feed that accepts the connection and closes it without sending data
+keeps backing off up to 30 s. The replay server does exactly that once the recording has ended; resetting on
+connect would retry it every second forever.
+
 ### Ticker: persist, then publish
 
-Every `tick_interval_s`: take the pending alarm changes from `LiveState`, write them in one transaction, then
-publish. Persisting per tick (not per message) keeps writes at ~1/s.
+Every `tick_interval_s` the ticker does three things in order: persist the pending alarm changes, publish the
+alarms that changed, publish the `tracks` batch. Persisting per tick (not per message) keeps writes at ~1/s.
+
+```python
+async def tick(state: State) -> None:
+    # 1. Persist. Each change in its own transaction, oldest first.
+    for change in state.live.pending_alarm_changes():        # a copy: nothing is removed yet
+        try:
+            async with transaction(state.session_factory) as session:
+                await alarm_service.apply_change(session, change)
+        except OperationalError:
+            break                                            # transient (locked, disk): retry next tick
+        except Exception:
+            logger.exception("alarm_change_rejected", extra={"alarm_id": change.alarm_id})
+            state.live.drop_alarm_change(change, rejected=True)   # would fail forever: drop it, loudly
+            continue
+        state.live.drop_alarm_change(change)                 # committed
+        state.changed_alarms.add(change.alarm_id)
+
+    # 2. Publish every alarm whose row changed, read back from the DB.
+    ids, state.changed_alarms = state.changed_alarms, set()
+    if ids:
+        try:
+            async with transaction(state.session_factory) as session:
+                alarms = await alarm_service.get_many(session, ids)
+        except Exception:
+            state.changed_alarms |= ids                      # not published: try again next tick
+            raise
+        for alarm in alarms:
+            state.broadcaster.publish("alarm", AlarmOut.model_validate(alarm))
+
+    # 3. Publish the picture.
+    state.broadcaster.publish("tracks", state.live.tracks_payload())
+```
 
 - **Publish after commit**, so a client never sees an alarm the DB doesn't have.
 - **SSE alarm payloads are read back from the DB**, never built from pipeline state: the pipeline knows nothing
   about acks, and a pipeline-built record would overwrite an ack on every client.
-- **A failed write keeps the changes pending** and retries next tick. An alarm is never dropped.
-- The loop body catches `Exception`, logs it and continues. `CancelledError` is not an `Exception`, so shutdown still works.
+- **The ticker is the only publisher of `alarm` events.** Anything else that changes an alarm (the ack route)
+  adds the id to `app.state.changed_alarms` after its commit, and the ticker publishes it on the next tick. With
+  one publisher, two writers can never send the same alarm out of order.
+- **A transient write failure keeps the change pending** and retries next tick, so a locked database never
+  loses an alarm.
+- **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
+  would block every alarm queued behind it.
+- The loop around `tick` catches `Exception`, logs it and continues. `CancelledError` is not an `Exception`, so
+  shutdown still works.
 
 ### Broadcaster (`runtime/broadcaster.py`)
 
@@ -217,7 +264,7 @@ async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
                 try:
                     message = await asyncio.wait_for(queue.get(), timeout=15)
                 except TimeoutError:
-                    yield ": keep-alive\n\n"     # keeps proxies from closing an idle stream
+                    yield ": keep-alive\n\n"     # an idle stream still shows it is alive
                     continue
                 if message is None:
                     return
@@ -226,10 +273,28 @@ async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
             broadcaster.unsubscribe(queue)        # also runs when the client disconnects
 
     return StreamingResponse(stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-store"})
 ```
 
 No `Last-Event-ID` replay: a reconnecting client re-reads the snapshot instead.
+
+## Serving the UI
+
+The frontend is a Next.js static export: a folder of plain files (`index.html`, `404.html`, `_next/…`). The
+Docker build copies it to `static_dir`, and the app serves it from the same process as the API.
+
+```python
+# main.py
+app.include_router(api_router)   # /api/*
+
+# Last: a mount at "/" catches every path the routes above did not match.
+if settings.static_dir.is_dir():
+    app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="ui")
+```
+
+- `html=True` serves `index.html` at `/` and the export's `404.html` for unknown paths.
+- The mount is skipped when the folder is missing, so development (Next dev server) and API tests need no build.
+- No CORS middleware: the browser only ever talks to this origin.
 
 ## Services and repositories
 
@@ -241,6 +306,9 @@ Request path: route → service → repository. Background path: ticker → serv
 - Repositories own all DB access, return `X | None`, and never raise for "not found".
 - After a write: `flush()` then `refresh()`. Never `commit()`: the session owner does.
 - A route never receives `None`. The service raises first.
+
+Both layers are thin here on purpose: most of the logic lives in `pipeline/`. They keep the platform's rule
+that all DB access for a service sits in one place.
 
 ```python
 # models/
@@ -296,21 +364,24 @@ class AlarmService:
 
 A closed alarm can still be acknowledged: the object left, but the operator still has to say they saw it.
 
-The route publishes the result **after** the commit, with a background task (it runs after the response,
-and so after the session dependency has committed):
+The route does not publish. It hands the alarm id to the ticker **after** the commit, with a background task
+(it runs after the response, and so after the session dependency has committed):
 
 ```python
 @router.post("/alarms/{alarm_id}/ack")
 async def acknowledge(alarm_id: str, body: AckRequest, session: DbSession, live: Live,
-                      broadcaster: BroadcasterDep, background: BackgroundTasks) -> AlarmOut:
-    alarm = AlarmOut.model_validate(
-        await alarm_service.acknowledge(session, alarm_id, body.operator, live.now_ms))
-    background.add_task(broadcaster.publish, "alarm", alarm)
-    return alarm
+                      changed: ChangedAlarms, background: BackgroundTasks) -> AlarmOut:
+    alarm = await alarm_service.acknowledge(session, alarm_id, body.operator, live.now_ms)
+    background.add_task(changed.add, alarm.id)
+    return AlarmOut.model_validate(alarm)
 ```
 
-`body.operator` is whatever the client sends: the UI assumes an operator is already signed in. With real auth
-it would come from the token, not the body.
+The acting operator's screen updates from the response. Every other screen gets the `alarm` event on the next
+tick, at most a second later. Adding the id before the commit would let the ticker read the row too early and
+publish it without the ack.
+
+`body.operator` is the name typed into the UI's operator field, trusted as sent. With real auth it would come
+from the session, not the body.
 
 ## Database
 
@@ -350,10 +421,12 @@ and translates driver errors:
 
 | SQLAlchemy | Raised as | Status |
 |---|---|---|
-| `IntegrityError` | `DatabaseConflictError` | 409 |
 | `OperationalError` (incl. `database is locked`) | `DatabaseConnectionError` | 503 |
-| `DBAPIError` | `DatabaseError` | 500 |
+| `DBAPIError` (anything else, incl. `IntegrityError`) | `DatabaseError` | 500 |
 | `ServiceError` / `RequestValidationError` | re-raised unchanged | — |
+
+There is no 409 mapping because no request can hit a constraint: the ack uses `ON CONFLICT DO NOTHING`, and the
+ticker's writes go through `transaction()`, not through this dependency.
 
 ```python
 async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
@@ -361,10 +434,6 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession, None]
     try:
         yield session
         await session.commit()
-    except IntegrityError as e:
-        await session.rollback()
-        logger.error("database_integrity_error")  # never str(e): it carries the offending values
-        raise DatabaseConflictError("Database constraint violation") from e
     except OperationalError as e:
         await session.rollback()
         logger.exception("database_operational_error")
@@ -418,10 +487,8 @@ class ServiceError(Exception):
 
 
 class NotFoundError(ServiceError):       status_code = 404; error_code = "NOT_FOUND"
-class ConflictError(ServiceError):       status_code = 409; error_code = "CONFLICT"
 class ValidationError(ServiceError):     status_code = 422; error_code = "VALIDATION_ERROR"
 class DatabaseError(ServiceError):       status_code = 500; error_code = "DATABASE_ERROR"
-class DatabaseConflictError(DatabaseError):   status_code = 409; error_code = "DATABASE_CONFLICT"
 class DatabaseConnectionError(DatabaseError): status_code = 503; error_code = "DATABASE_CONNECTION_ERROR"
 ```
 

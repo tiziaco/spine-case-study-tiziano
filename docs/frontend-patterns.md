@@ -1,20 +1,24 @@
 # Frontend patterns
 
-A React single-page app on Vite, talking to the FastAPI backend described in
-[`backend-patterns.md`](backend-patterns.md). One operator screen: live map, alarm list, timeline. No router,
+A Next.js app (App Router) exported as static files and served by the FastAPI backend described in
+[`backend-patterns.md`](backend-patterns.md). One operator screen: live map, alarm list, timeline. One route,
 no login screen. Adapted from the Genie Platform web app.
 
-Stack: React 19, Vite, TypeScript, TanStack Query v5, Tailwind + shadcn on Base UI, react-leaflet, sonner (toasts).
+Stack: Next.js (static export), React 19, TypeScript, TanStack Query v5, Tailwind + shadcn on Base UI,
+react-leaflet, sonner (toasts).
 
 ## Structure
 
 ```
 frontend/
-  index.html
-  vite.config.ts               # dev proxy /api → FastAPI
+  next.config.ts               # output: "export"; in dev, rewrite /api → FastAPI
   src/
-    main.tsx                   # providers, mounted once
-    app.tsx                    # the one screen: map | alarm panel, timeline bar, connection banner
+    app/
+      layout.tsx               # html shell, global CSS, <Providers>
+      page.tsx                 # the only route: renders <Screen />
+      providers.tsx            # "use client": QueryProvider + Toaster
+      screen.tsx               # "use client": loads the operator screen in the browser only
+      globals.css
     api/
       fetcher.ts               # apiFetch + ApiError
       query-provider.tsx       # QueryClient + central error toasts
@@ -23,6 +27,7 @@ frontend/
       alarms.ts                # alarm list + acknowledge
       events.ts                # SSE: event types, cache updates, useEventStream
     components/
+      operator-screen.tsx      # the one screen: map | alarm panel, timeline bar, connection banner
       ui/                      # shadcn primitives (Base UI variant)
       map/                     # site-map.tsx, zone-layer.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
@@ -30,7 +35,7 @@ frontend/
       connection/              # connection-banner.tsx
     lib/
       messages.ts              # all user-facing copy, including error copy
-      operator.ts              # the signed-in operator (localStorage)
+      operator.ts              # the operator's name, kept in localStorage
       time.ts                  # site-time formatting, durations
       map-style.ts             # colours and styles for zones, objects, alarms
       utils.ts                 # cn()
@@ -45,6 +50,78 @@ Rules:
 - **No geometry in the browser.** Buffers, holes and point-in-zone live in the backend; `/api/site` sends zones
   with buffers already applied. The frontend only draws.
 
+## Static export
+
+`next build` writes plain files to `out/`; FastAPI serves them. No Node server runs on site, so nothing in this
+app may depend on one.
+
+```ts
+// next.config.ts
+import type { NextConfig } from "next"
+
+const isDev = process.env.NODE_ENV === "development"
+
+const config: NextConfig = {
+  // Rewrites are not supported with output: "export", and `next dev` errors on them too.
+  // So: export in the build, rewrite in development.
+  output: isDev ? undefined : "export",
+  rewrites: async () =>
+    isDev ? [{ source: "/api/:path*", destination: "http://localhost:8000/api/:path*" }] : [],
+}
+
+export default config
+```
+
+- **Not available in an export:** route handlers that read the request, server actions, cookies, middleware
+  (`proxy`), redirects, rewrites, headers, and `next/image` with the default loader. None is needed here. Data comes from
+  FastAPI only.
+- **Development is not an export.** `next dev` would accept a feature the export rejects, so `next build` (also
+  run by the Docker build) is the check.
+- **No runtime configuration.** Every URL is relative (`/api/...`), so there are no `NEXT_PUBLIC_*` variables and
+  the same build runs on any host.
+- **No external URLs at runtime.** The site is offline: no CDN fonts, scripts or icons. Use system fonts or
+  `next/font/local`.
+- **Not verified yet:** the SSE stream through the dev rewrite. If it buffers, call the backend directly in
+  development and allow `localhost:3000` with CORS there. Production has no proxy, so it is not affected.
+
+### The screen runs in the browser only
+
+The export prerenders `page.tsx` at build time, where there is no `window`, no `localStorage` and no backend.
+Leaflet touches `window` on import and the operator is read from `localStorage`, so the whole screen is loaded
+client-side behind one boundary:
+
+```tsx
+// app/page.tsx
+import { Screen } from "./screen"
+
+export default function Page() {
+  return <Screen />
+}
+```
+
+```tsx
+// app/screen.tsx
+"use client"
+
+import dynamic from "next/dynamic"
+
+// ssr: false is only allowed inside a Client Component, which is why this file exists.
+const OperatorScreen = dynamic(
+  () => import("@/components/operator-screen").then((m) => m.OperatorScreen),
+  { ssr: false, loading: () => <ScreenSkeleton /> },
+)
+
+export function Screen() {
+  return <OperatorScreen />
+}
+```
+
+- `"use client"` goes in exactly two files, `app/providers.tsx` and `app/screen.tsx`. Everything they import is
+  client code already. (shadcn primitives ship with the directive; leave it.)
+- Everything under `operator-screen.tsx` can use `window`, `localStorage` and `EventSource` freely.
+- The exported `index.html` contains the skeleton only. The picture appears once the browser has loaded the
+  screen and its first requests return.
+
 ## API modules: one hand-written module per resource
 
 With five endpoints, a codegen step costs more than it saves. Everything about a resource lives in its module:
@@ -53,7 +130,6 @@ types, keys, requests, hooks.
 ```ts
 // api/alarms.ts
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { getOperator } from "@/lib/operator"
 import { apiFetch } from "./fetcher"
 
 // Types mirror the backend's Pydantic models field for field, snake_case included.
@@ -90,10 +166,10 @@ export function useAlarms() {
 export function useAcknowledgeAlarm() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (alarmId: string) =>
+    mutationFn: ({ alarmId, operator }: { alarmId: string; operator: string }) =>
       apiFetch<Alarm>(`/api/alarms/${alarmId}/ack`, {
         method: "POST",
-        body: JSON.stringify({ operator: getOperator().id }),
+        body: JSON.stringify({ operator }),
       }),
     onSuccess: (alarm) => queryClient.setQueryData(alarmKeys.list, (prev?: Alarm[]) => upsertAlarm(prev, alarm)),
   })
@@ -161,7 +237,7 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
     headers.set("Content-Type", "application/json")
   }
 
-  const response = await fetch(url, { ...init, headers })   // relative: Vite proxies /api
+  const response = await fetch(url, { ...init, headers })   // relative: same origin (dev: rewritten)
 
   if (!response.ok) {
     const body = await response.json().catch(() => null)
@@ -172,13 +248,8 @@ export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 ```
 
-Proxy `/api` to the backend in development so the app uses relative URLs and needs no CORS setup. SSE goes
-through the same proxy.
-
-```ts
-// vite.config.ts
-server: { proxy: { "/api": "http://localhost:8000" } }
-```
+URLs are always relative. In production the UI and the API share an origin; in development the rewrite in
+`next.config.ts` forwards `/api` to the backend, so no CORS setup is needed in either case.
 
 ## Live data: SSE into the query cache (`api/events.ts`)
 
@@ -207,35 +278,45 @@ export function applyEvent(queryClient: QueryClient, event: ServerEvent) {
 export function useEventStream() {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>("connecting")
-  const [lastEventAt, setLastEventAt] = useState<number | null>(null)
+  const [pictureAdvancedAt, setPictureAdvancedAt] = useState<number | null>(null)
+  const lastAtMs = useRef(0)
 
   useEffect(() => {
     const source = new EventSource("/api/events")
     source.onopen = () => {
       setStatus("live")
-      // Subscribed first, then re-read: nothing published in between is lost.
+      // Subscribed first, then re-read, so a reconnect always ends with a fresh picture.
       queryClient.invalidateQueries({ queryKey: pictureKeys.live })
       queryClient.invalidateQueries({ queryKey: alarmKeys.all })
     }
     source.onerror = () => setStatus("reconnecting")   // EventSource retries by itself
     for (const type of ["tracks", "alarm", "sensor"] as const) {
       source.addEventListener(type, (e) => {
-        applyEvent(queryClient, { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent)
-        setLastEventAt(Date.now())
+        const event = { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent
+        applyEvent(queryClient, event)
+        if (event.type === "tracks" && event.data.at_ms > lastAtMs.current) {
+          lastAtMs.current = event.data.at_ms
+          setPictureAdvancedAt(Date.now())             // the picture clock moved: sensor data is flowing
+        }
       })
     }
     return () => source.close()
   }, [queryClient])
 
-  return { status, lastEventAt }
+  return { status, pictureAdvancedAt }
 }
 ```
 
-- `useEventStream` is called **once**, in `app.tsx`. Its result feeds the connection banner.
+- `useEventStream` is called **once**, in `operator-screen.tsx`. Its result feeds the connection banner.
 - `EventSource` reconnects by itself after network errors, but gives up for good if the server answers with
   an error status (`readyState === CLOSED`). Handle that case: close and open a new one after a delay.
 - **Connected is not the same as up to date.** The SSE connection can be fine while the backend has lost the
-  sensor feed. `tracks` arrives every second, so no event for ~3 s means the picture is stale, whatever `status` says.
+  sensor feed. The backend still sends `tracks` every second in that case, with an `at_ms` that no longer
+  moves. So staleness is measured on the picture clock: if `at_ms` has not advanced for ~3 s
+  (`Date.now() - pictureAdvancedAt`), the picture is stale, whatever `status` says. A stream that stops
+  delivering events trips the same check.
+- **Known gap:** an event that arrives while the re-read is in flight is applied and then overwritten by the
+  older response. See `DECISIONS.md` §3.
 
 ### Connection banner
 
@@ -246,7 +327,7 @@ banner over the map (`reconnecting`, or stale for N s), never as a toast that di
 ## Live and review mode
 
 ```tsx
-// app.tsx
+// components/operator-screen.tsx
 const [reviewAtMs, setReviewAtMs] = useState<number | null>(null)   // null = live
 const picture = usePicture(reviewAtMs)
 ```
@@ -333,19 +414,21 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 ## Using the hooks
 
 ```tsx
-export function AlarmList() {
+export function AlarmList({ operator }: { operator: string | null }) {
   const { data, isPending } = useAlarms()
   if (isPending) return <AlarmListSkeleton />
   if (!data?.length) return <EmptyState text={messages.alarms.none} />
-  return <ul>{sortAlarms(data).map((a) => <AlarmRow key={a.id} alarm={a} />)}</ul>
+  return <ul>{sortAlarms(data).map((a) => <AlarmRow key={a.id} alarm={a} operator={operator} />)}</ul>
 }
 ```
 
 ```tsx
-export function AlarmRow({ alarm }: { alarm: Alarm }) {
+export function AlarmRow({ alarm, operator }: { alarm: Alarm; operator: string | null }) {
   const { mutate, isPending } = useAcknowledgeAlarm()
-  const ack = () => mutate(alarm.id, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
-  // ...
+  const ack = () =>
+    operator &&
+    mutate({ alarmId: alarm.id, operator }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
+  // <Button disabled={!operator || isPending} onClick={ack}>…
 }
 ```
 
@@ -356,36 +439,39 @@ export function AlarmRow({ alarm }: { alarm: Alarm }) {
 
 ## Operator (`lib/operator.ts`)
 
-No login screen: we assume the operator is already authenticated and their identity is in `localStorage`
-(as a real SSO flow would leave it).
+No login screen. The header has an operator name field; an ack records that name. It is kept in
+`localStorage` so it survives a reload, and it works the same in development and in the exported build.
 
 ```ts
-export type Operator = { id: string; name: string }
-
 const KEY = "operator"
-const DEV_OPERATOR: Operator = { id: "op-dev", name: "Dev Operator" }
 
-export function getOperator(): Operator {
-  const stored = localStorage.getItem(KEY)
-  if (stored) return JSON.parse(stored) as Operator
-  if (import.meta.env.DEV) return DEV_OPERATOR
-  throw new Error("No operator session")
+export function getOperator(): string | null {
+  return localStorage.getItem(KEY)
+}
+
+export function saveOperator(name: string): void {
+  localStorage.setItem(KEY, name.trim())
 }
 ```
 
-- Read through `getOperator()` only, never `localStorage` directly.
-- The operator is shown in the header, so it's always visible who will be recorded on an ack.
+```tsx
+// components/operator-screen.tsx
+const [operator, setOperator] = useState(getOperator)   // safe: the screen only runs in the browser
+```
+
+- `operator-screen.tsx` owns the value and passes it down. Nothing else reads `localStorage`.
+- **Acknowledge is disabled until a name is set**, and the header always shows who will be recorded.
+- The name is sent in the ack body and trusted by the backend. This stands in for authentication, which a real
+  site needs (see "What I did not verify" in `DECISIONS.md`).
 
 ## Map (`components/map/`)
 
 react-leaflet on Leaflet.
 
-- Import `leaflet/dist/leaflet.css` once, and undo Tailwind's preflight for map images, or tiles and markers distort:
-
-  ```css
-  .leaflet-container img { max-width: none; }
-  ```
-
+- **No tile layer.** The site is offline, so there is no basemap to fetch. The map is vector layers only
+  (zones, sensors, objects) on a plain background, fitted to the site bounds, with Leaflet's scale control for
+  distance. A real site would serve tiles from the local server.
+- Import `leaflet/dist/leaflet.css` once, in `site-map.tsx`.
 - **Static layers render once.** Zones (with their buffers) and sensors come from `useSite()`; give the layers a
   stable `key` and memoise their style, so a 1 Hz update never rebuilds them. Leaflet draws polygon holes from
   the GeoJSON inner ring natively.
@@ -398,8 +484,19 @@ react-leaflet on Leaflet.
 ## Time (`lib/time.ts`)
 
 - Every timestamp is sensor time in epoch ms (`*_ms`), the same clock as the backend.
-- Display in the **site's** timezone (`site.timezone` from `/api/site`, `Europe/Berlin`), not the browser's:
-  `Intl.DateTimeFormat(undefined, { timeZone, timeStyle: "medium" })`.
+- Display in the **site's** timezone (`site.timezone` from `/api/site`, `Europe/Berlin`), not the browser's.
+- **Always show the UTC offset.** The recording crosses the end of daylight saving time: 600 s in, site time
+  goes from 02:59:59 (UTC+2) back to 02:00:00 (UTC+1). Without the offset the timeline appears to jump back an
+  hour.
+
+  ```ts
+  // "02:59:59 GMT+2". timeStyle cannot be combined with timeZoneName, so the parts are listed.
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "shortOffset",
+  })
+  ```
+
+- Never order or subtract formatted times. Sorting, durations and the slider all work on epoch ms.
 - "Since" durations are measured against the picture clock (`live.at_ms`), not `Date.now()`, so they stay right
   under a sped-up replay. They keep counting because `tracks` updates `at_ms` every second.
 
@@ -409,27 +506,49 @@ react-leaflet on Leaflet.
   used (button, badge, slider for the timeline, tooltip).
 - Base UI composes with the `render` prop, never `asChild`. That means `<TooltipTrigger render={<Button />}>`.
   Generic shadcn examples are written for Radix and are wrong here.
-- Use `"use client"` nowhere, since it's meaningless in a Vite SPA.
+- Don't add `"use client"` to your own components: the two boundary files in `app/` already cover them.
 
-## Providers (`main.tsx`)
+## Providers (`app/layout.tsx`, `app/providers.tsx`)
 
 ```tsx
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <QueryProvider>
-      <App />
-      <Toaster />
-    </QueryProvider>
-  </StrictMode>,
-)
+// app/layout.tsx
+import "./globals.css"
+import { Providers } from "./providers"
+
+export const metadata = { title: "Site picture" }
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
+  )
+}
 ```
 
-`StrictMode` mounts effects twice in development: `useEventStream` must close its `EventSource` in cleanup, or
-there are two streams.
+```tsx
+// app/providers.tsx
+"use client"
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <QueryProvider>
+      {children}
+      <Toaster />
+    </QueryProvider>
+  )
+}
+```
+
+The App Router runs React Strict Mode by default, which mounts effects twice in development: `useEventStream`
+must close its `EventSource` in cleanup, or there are two streams.
 
 ## Testing
 
-Vitest + Testing Library in jsdom.
+Vitest + Testing Library in jsdom, set up as in the Next.js Vitest guide (`@vitejs/plugin-react`, plus
+`vite-tsconfig-paths` for the `@/` alias). Vitest runs the modules directly, without the Next build.
 
 - **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms`, `applyEvent` (on a real `QueryClient`),
   the time formatters, `toastForError` (one case per status and error code).

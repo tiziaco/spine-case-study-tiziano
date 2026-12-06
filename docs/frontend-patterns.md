@@ -161,6 +161,7 @@ import type { ObjectClass } from "./site"   // declared with the zones' alarm_cl
 // Types mirror the backend's Pydantic models field for field, snake_case included.
 
 export type Ack = { operator: string; acked_at: string; acked_at_ms: number }
+export type CloseReason = "left" | "lost" | "interrupted"
 export type Alarm = {
   id: string
   zone_id: string
@@ -169,7 +170,7 @@ export type Alarm = {
   opened_at_ms: number
   last_seen_at_ms: number
   closed_at_ms: number | null
-  close_reason: "left" | "lost" | "interrupted" | null   // null while open
+  close_reason: CloseReason | null                        // null while open
   sensors: string[]                                       // every sensor that saw the object during the stay
   lat: number
   lon: number
@@ -181,10 +182,12 @@ export const alarmKeys = {
   list: ["alarms", "list"] as const,
 }
 
-export function useAlarms() {
+// Read once the event stream is open, re-read on every reconnect, kept current by `alarm` events.
+export function useAlarms({ enabled }: { enabled: boolean }) {
   return useQuery({
     queryKey: alarmKeys.list,
     queryFn: () => apiFetch<Alarm[]>("/api/alarms"),
+    enabled,
     meta: { silentError: true },   // the connection banner owns live-data failures
   })
 }
@@ -207,6 +210,15 @@ export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | 
   const i = list.findIndex((a) => a.id === alarm.id)
   return i === -1 ? [...list, alarm] : list.with(i, alarm)
 }
+
+// Three groups, each oldest first: unacknowledged (open or closed), acknowledged and open, closed and acknowledged.
+export function sortAlarms(alarms: Alarm[]): Alarm[]
+
+// Drops a closed, acknowledged alarm 15 minutes of picture clock after it closed; with no clock, keeps everything.
+export function visibleAlarms(alarms: Alarm[], atMs: number | null): Alarm[]
+
+// Object id → "unacknowledged" | "acknowledged", from open alarms only; "unacknowledged" wins.
+export function alarmedObjects(alarms: Alarm[]): Map<string, AlarmLook>
 ```
 
 ```ts
@@ -218,7 +230,7 @@ export type PictureObject = {
   lon: number
   sensors: string[]
   last_seen_ms: number
-  alarm_ids: string[]          // non-empty = draw as alarmed (with alarms)
+  alarm_ids: string[]          // with history: the alarms open at T, for review; not sent yet
 }
 export type SensorHealth = { sensor: string; state: "ok" | "booting" | "silent"; last_seen_ms: number }
 // at_ms is null before the backend's first picture; sensors come with sensor health
@@ -244,6 +256,9 @@ export function usePicture(atMs: number | null, { enabled }: { enabled: boolean 
 }
 ```
 
+- `alarm_ids` arrives with the snapshot at `T`, for review mode (not built). The live map takes its highlight from
+  the alarm list instead (`alarmedObjects`), so the map and the list are drawn from the same records and the
+  `tracks` payload carries no alarm data.
 - Hand-written types are the one place drift can creep in. When a Pydantic schema changes, change its type in the same commit.
 - Query keys come from the key factory, never as inline arrays.
 - Cache updates are pure functions (`upsertAlarm`), shared by mutations and SSE, and unit-tested.
@@ -481,27 +496,51 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 
 ## Using the hooks
 
+The screen owns the alarm list: it calls `useAlarms` (enabled like the picture, once the stream is open) and
+passes the data down, to the list and, through `alarmedObjects`, to the map. Two callers would be two owners.
+
 ```tsx
-export function AlarmList({ operator }: { operator: string | null }) {
-  const { data, isPending } = useAlarms()
-  if (isPending) return <AlarmListSkeleton />
-  if (!data?.length) return <EmptyState text={messages.alarms.none} />
-  return <ul>{sortAlarms(data).map((a) => <AlarmRow key={a.id} alarm={a} operator={operator} />)}</ul>
+// components/screen/operator-screen.tsx
+const alarms = useAlarms({ enabled: stream.status !== "connecting" })
+const alarmed = useMemo(() => alarmedObjects(alarms.data ?? NO_ALARMS), [alarms.data])
+// <SiteMap … alarmed={alarmed} />
+// <AlarmList alarms={alarms.data} site={site.data} atMs={picture.data?.at_ms ?? null} operator={operator} />
+```
+
+```tsx
+// components/alarms/alarm-list.tsx
+export function AlarmList({ alarms, site, atMs, operator }: AlarmListProps) {
+  if (!alarms || !site) return /* two skeleton rows */
+  const shown = sortAlarms(visibleAlarms(alarms, atMs))
+  if (shown.length === 0) return <p className="text-sm text-muted-foreground">{messages.alarms.none}</p>
+  return (
+    <ul>
+      {shown.map((alarm) => (
+        <AlarmRow key={alarm.id} alarm={alarm} atMs={atMs} operator={operator} timeZone={site.timezone}
+          zoneName={site.zones.find((zone) => zone.id === alarm.zone_id)?.name ?? alarm.zone_id} />
+      ))}
+    </ul>
+  )
 }
 ```
 
 ```tsx
-export function AlarmRow({ alarm, operator }: { alarm: Alarm; operator: string | null }) {
+// components/alarms/alarm-row.tsx
+export function AlarmRow({ alarm, zoneName, timeZone, atMs, operator }: AlarmRowProps) {
   const { mutate, isPending } = useAcknowledgeAlarm()
-  const ack = () =>
-    operator &&
+  const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms   // a closed alarm's duration stops
+  const acknowledge = () => {
+    if (!operator) return
     mutate({ alarmId: alarm.id, operator }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
-  // <Button disabled={!operator || isPending} onClick={ack}>…
+  }
+  // Badge (Open / Closed) · heading · <Button disabled={!operator || isPending}> until acknowledged
+  // since <opened> · <duration>; <reason> at <closed>; position · sensors; acknowledged by <name> at <acked_at_ms>
 }
 ```
 
-- `sortAlarms` is pure and tested: unacknowledged first, then oldest first by `opened_at_ms`, open and closed
-  mixed (operators work through them in order). Closed and acknowledged alarms come last.
+- `sortAlarms` is pure and tested: three groups, each oldest first by `opened_at_ms`: unacknowledged (open and
+  closed mixed: operators work through them in order), then acknowledged and open, then closed and acknowledged.
+- A zone the site no longer has (the file changed since the alarm was stored) shows the alarm's `zone_id`.
 - A closed alarm shows its reason and closed time and keeps its ack button. A closed and acknowledged alarm is
   filtered out once `live.at_ms − closed_at_ms` exceeds 15 minutes. The filter runs in the list as the clock
   advances, because no event announces it. `GET /api/alarms` applies the same rule.
@@ -517,18 +556,28 @@ No login screen. The header has an operator name field; an ack records that name
 ```ts
 const KEY = "operator"
 
+export const OPERATOR_MAX_LENGTH = 80   // the backend's limit (AckRequest)
+
+// Trimmed; a blank name is no operator.
+export function toOperator(input: string): string | null {
+  return input.trim() || null
+}
+
 export function getOperator(): string | null {
   return localStorage.getItem(KEY)
 }
 
-export function saveOperator(name: string): void {
-  localStorage.setItem(KEY, name.trim())
+export function saveOperator(input: string): void {
+  const operator = toOperator(input)
+  if (operator === null) localStorage.removeItem(KEY)
+  else localStorage.setItem(KEY, operator)
 }
 ```
 
 ```tsx
 // components/screen/operator-screen.tsx
-const [operator, setOperator] = useState(getOperator)   // safe: the screen only runs in the browser
+const [name, setName] = useState(() => getOperator() ?? "")   // safe: the screen only runs in the browser
+const operator = toOperator(name)                              // what the ack sends, or null
 ```
 
 - `operator-screen.tsx` owns the value and passes it down. Nothing else reads `localStorage`.
@@ -554,7 +603,10 @@ react-leaflet on Leaflet.
   cost low with dozens of objects. Checked in the browser: the same SVG nodes survive the updates and move.
 - All colours and styles come from `lib/map-style.ts` (by class, alarmed or not, zone vs buffer), so the map and
   the alarm list agree. They are Leaflet path options, not Tailwind classes.
-- Clicking an alarm in the list pans to its position; that's the only map ↔ list coupling.
+- **Two alarm looks**, from `alarmedObjects` (the alarm list): an object with an open, unacknowledged alarm is
+  solid red; with only acknowledged open alarms, a red outline. Both are larger (`alarmedRadius`). A closed alarm
+  highlights nothing. Like the class styles, they are two constant objects.
+- Clicking an alarm in the list pans to its position; that's the only map ↔ list coupling. Not built yet.
 
 ## Time (`lib/time.ts`)
 
@@ -636,11 +688,15 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 `@babel/plugin-transform-runtime` is pinned to v7 in devDependencies: otherwise npm resolves an optional peer of
 `@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 
-- **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms` (open and closed mixed, closed and
-  acknowledged last, the 15-minute filter), `applyEvent` (on a real `QueryClient`), the time formatters (an alarm
-  that opens at GMT+2 and closes at GMT+1 has a positive duration and sorts by epoch), `toastForError` (one case
-  per status and error code).
-- **Components that branch**: the alarm list (loading, empty, acked vs not), the connection banner (live,
-  reconnecting, stale), the sensor banner (ok, booting, silent). Mock the hook from `lib/api/<resource>.ts` (`vi.mock("@/lib/api/alarms")`), not `fetch`, and
-  assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
+- **Pure functions first**: `upsertAlarm`, `sortAlarms` (the three groups), `visibleAlarms` (the 15-minute edge,
+  no clock), `alarmedObjects` (unacknowledged wins, closed ignored), `applyEvent` for `tracks` and `alarm` (on a
+  real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
+  duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), the operator store
+  (trimmed, blank is none). `upsertSensor` comes with sensor states.
+- **Components that branch**: the alarm list (loading, empty, open with its duration to the picture clock, closed
+  with its reason, acknowledged without a button, the button disabled without a name, the 15-minute filter, an
+  unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the operator
+  field), the connection banner (live, reconnecting, stale). Mock only the hook that needs a server, keeping the
+  module's pure functions real (`vi.mock("@/lib/api/alarms", async (original) => ({ ...(await original()),
+  useAcknowledgeAlarm: vi.fn() }))`), not `fetch`, and assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
   tests mock `components/map/site-map` and check it gets the site.

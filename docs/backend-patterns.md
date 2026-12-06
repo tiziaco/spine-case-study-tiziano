@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     correlation_gate_ground_m: float = 50.0      # person, vehicle, unknown
     fusion_fresh_s: float = 3.0              # tracks updated this recently make the object's position
     untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})   # never move the picture clock; env: '["rf-2"]'
+    alarm_open_checks: int = 3               # consecutive 1 s checks inside, to open
+    alarm_close_checks: int = 5              # consecutive 1 s checks outside, to close as `left`
     ingest_enabled: bool = True              # off in API tests
 
 
@@ -101,7 +103,7 @@ def get_settings() -> Settings:
     return Settings()
 ```
 
-Decided values that still need a setting: open after 3 s, close after 5 s, sensor silent after 5 s.
+Decided values that still need a setting: sensor silent after 5 s.
 
 ## Time
 
@@ -125,7 +127,11 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
   It takes plain values (site centre, track timeout, the two correlation gates, the fusion freshness, the
-  untrusted clock sensors, the object id token), not `Settings`: `pipeline/` imports nothing from the app.
+  untrusted clock sensors, the id token, the zones, the two alarm counts), not `Settings`: `pipeline/` imports
+  nothing from the app.
+- The pending alarm changes are a dict: the latest change per alarm id. A change is the alarm's whole state, so a
+  newer one replaces an older one. Writes stay at one per changed alarm per tick at any replay speed, and a
+  database outage cannot grow the queue.
 - **Only the ingest task changes the picture**, through synchronous methods (`live.ingest(line)`). Handlers only
   read. The ticker reads too, with one exception: it removes alarm changes from the pending list once they are
   committed (also a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
@@ -144,9 +150,17 @@ async def lifespan(app: FastAPI):
     engine = create_engine(settings.database_url)
     await check_connection(engine)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(Base.metadata.create_all)   # no migrations: an older file is refused, not migrated
+    try:
+        await check_schema(engine, Base.metadata)
+    except SchemaMismatchError:
+        await engine.dispose()
+        raise
 
     app.state.session_factory = create_session_factory(engine)
+    async with transaction(app.state.session_factory) as session:   # a fresh picture: see Ingest, below
+        if interrupted := await alarm_service.interrupt_open(session):
+            logger.info("alarms_interrupted", extra={"count": interrupted})
     zones = site_service.load_zones(settings.data_dir)          # read once, shared by map and alarm check
     app.state.site = site_service.site_out(settings.data_dir, zones)
     app.state.live = LiveState(
@@ -156,7 +170,10 @@ async def lifespan(app: FastAPI):
         gate_ground_m=settings.correlation_gate_ground_m,
         fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
         untrusted_clock_sensors=settings.untrusted_clock_sensors,
-        id_token=secrets.token_hex(4),   # makes object ids unique across restarts: `<token>-<n>`
+        id_token=secrets.token_hex(4),   # makes object and alarm ids unique across restarts: `<token>-<n>`
+        zones=zones,
+        alarm_open_checks=settings.alarm_open_checks,
+        alarm_close_checks=settings.alarm_close_checks,
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
@@ -212,12 +229,14 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
-- **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time, at process
-  start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still there, a new alarm opens
-  2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too, so an old alarm can
-  never point at a new object. At process start the pipeline is empty and the open rows are only in SQLite,
-  so the lifespan closes them through `alarm_service` before ingest starts. Object ids that never repeat are
-  built (a random run token made at start, plus a counter: `a3f9c2e1-17`); closing the alarms is not built.
+- **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time (or their opened time
+  if that is later), at process start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still
+  there, a new alarm opens 2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too,
+  so an old alarm can never point at a new object. At process start the pipeline is empty and the open rows are only in
+  SQLite, so the lifespan closes them through `alarm_service.interrupt_open` before ingest starts, and publishes nothing
+  (no browser is connected yet). On a feed reconnect the first line's reset runs the alarm rules' `interrupt()` first,
+  and the closes go to the pending store like any other change. Ids are a random run token made at start plus a counter:
+  `a3f9c2e1-17` for objects, `a3f9c2e1-a3` for alarms.
 - **`Exception` is caught too, per line.** The pipeline never raises on bad data, so anything else is a bug. The
   line is logged and skipped and reading goes on: a reconnect would reset the picture and lose what is sent
   meanwhile. The outer handler catches bugs outside the pipeline and reconnects; a dead ingest task would leave
@@ -229,8 +248,9 @@ connect would retry it every second forever.
 
 ### Ticker: persist, then publish
 
-Every `tick_interval_s` the ticker does three things in order (only step 3 is built so far): persist the pending alarm changes, publish the
-alarms that changed, publish the picture stored by the pipeline's last step as a `tracks` event. Persisting per tick (not per message) keeps writes at ~1/s.
+Every `tick_interval_s` the ticker does three things in order: persist the pending alarm changes, publish the
+alarms that changed, publish the picture stored by the pipeline's last step as a `tracks` event. Persisting per
+tick (not per message) keeps writes at ~1/s.
 
 ```python
 async def tick(state: State) -> None:
@@ -266,6 +286,9 @@ async def tick(state: State) -> None:
 ```
 
 - **Publish after commit**, so a client never sees an alarm the DB doesn't have.
+- **`pending_alarm_changes()` is the latest change per alarm.** An alarm that opened and closed between two ticks
+  is written once, already closed. `drop_alarm_change(change)` removes the entry only if it is still that same
+  change: one replaced while the ticker awaited its commit stays pending for the next tick.
 - **SSE alarm payloads are read back from the DB**, never built from pipeline state: the pipeline knows nothing
   about acks, and a pipeline-built record would overwrite an ack on every client.
 - **The ticker is the only publisher of `alarm` events.** Anything else that changes an alarm (the ack route)
@@ -428,16 +451,30 @@ class AlarmRepository:
 
 class AlarmService:
     @staticmethod
-    async def acknowledge(session: AsyncSession, alarm_id: str, operator: str, picture_ms: int) -> Alarm:
+    async def acknowledge(session: AsyncSession, alarm_id: str, operator: str, now_ms: int | None) -> Alarm:
         alarm = await alarm_repository.get_by_id(session, alarm_id)
         if not alarm:
             raise AlarmNotFoundError(f"Alarm {alarm_id} not found", alarm_id=alarm_id)
         if alarm.ack is None:
-            await alarm_repository.insert_ack_if_absent(session, AckCreate(
-                alarm_id=alarm_id, operator=operator, acked_at=datetime.now(UTC), acked_at_ms=picture_ms))
+            if now_ms is None:   # no picture clock yet: the alarm's own last time
+                now_ms = alarm.closed_at_ms if alarm.closed_at_ms is not None else alarm.last_seen_at_ms
+            ack = AckCreate(alarm_id=alarm_id, operator=operator, acked_at=datetime.now(UTC), acked_at_ms=now_ms)
+            await alarm_repository.insert_ack_if_absent(session, ack)
             await session.refresh(alarm, attribute_names=["ack"])
         return alarm
 ```
+
+- **`apply_change` is an upsert** (`INSERT … ON CONFLICT DO UPDATE`). A change is the alarm's whole state, so the
+  first one inserts the row and every later one overwrites what can change (last seen, closed time, reason,
+  sensors, position). The ack table is not touched, so a change after an ack keeps it.
+- **The picture clock is passed down as a number.** The routes read `live.now_ms` and pass it to the service,
+  which imports nothing from the picture. It is `None` from process start until the first trusted line.
+- **`list_current(session, now_ms)`**: every alarm except the closed and acknowledged ones that closed more than
+  `history_window_s` before `now_ms`. With no clock, every closed and acknowledged alarm is left out.
+- **An ack with no clock** takes the alarm's `closed_at_ms`, or its `last_seen_at_ms` if it is still open. The
+  wall-clock `acked_at` is recorded as always.
+- **`interrupt_open(session)`**: one `UPDATE … WHERE closed_at_ms IS NULL` that closes every open row as
+  `interrupted` at `max(last_seen_at_ms, opened_at_ms)`; the lifespan runs it at process start.
 
 A closed alarm can still be acknowledged: the object left, but the operator still has to say they saw it.
 Closing never acknowledges, and acknowledging never closes. `GET /api/alarms` drops an alarm 15 minutes of picture
@@ -492,6 +529,13 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 No migrations: `create_all` in the lifespan. Two writers at most (ticker, ack route), both short: WAL plus
 `busy_timeout` is enough.
+
+`create_all` makes missing tables but never changes an existing one, so the lifespan runs
+`check_schema(engine, Base.metadata)` right after it. It compares each table's column names in the database
+with the model's; on a difference it raises `SchemaMismatchError` and the app refuses to start, with a message
+that names the table, the columns that differ, and the fix: delete the file, `make clean` in development,
+`make reset` for Docker. Without it, a file from before `close_reason` and `sensors` would fail on its first
+query with a raw `no such column`. `db/` does not import `models/`, so the metadata is passed in.
 
 ### Two ways to own a transaction (`db/session.py`)
 
@@ -625,13 +669,18 @@ pytest + pytest-asyncio.
   (swapped lat/lon, duplicate with the broken copy first, `rev: 1`, track ID reuse, the zone hole, the buffer).
 - **Replay end-to-end**: feed `data/replay.txt` through `LiveState` in arrival order, synchronously: no HTTP, no
   sleeping. Assert exactly 8 alarms against the "alarm (s)" column of the intrusions table in `data-notes.md`
-  (zone, class, opened time within a tolerance, close reason): seven close as `left`, the 538 s person as `lost`.
+  (zone, class, opened and closed second exactly, not within a tolerance, close reason, and the step each was
+  raised on, 2 s after it opened): seven close as `left`, the 538 s person as `lost`.
   Assert none for the hovering drone, the grazing drone, or any `unknown`, `bird` or `vehicle`.
 - **Constructed input**, for cases the recording does not contain: two intruders in one zone; one object in two
   zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; an object that leaves
   and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent; a restart with an alarm open.
-- **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`, and `LiveState`
-  built in a fixture from a slice of the replay. Call routes with `httpx.AsyncClient(transport=ASGITransport(app))`.
+- **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`. Service tests use
+  a `session_factory` fixture without the app; route tests call the app with
+  `httpx.AsyncClient(transport=ASGITransport(app))` and set the picture clock by ingesting a heartbeat.
+- **Ticker**: a hand-built `State` (live state, session factory, broadcaster, `changed_alarms`) and `await tick(state)`.
+- **Restart**: the lifespan run twice on one database file; and once on a file with the old `alarm` table, which
+  it refuses.
 
 ```python
 engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)

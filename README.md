@@ -2,7 +2,7 @@
 
 A service that turns a live sensor feed into alarms, and an operator screen with a live map, the alarm list and a 15-minute timeline. The task is in [`BRIEF.md`](BRIEF.md).
 
-> **Status:** in progress. The app starts, builds in Docker and shows the site map (zones, buffers, sensors) and the live feed, with one marker per object; alarms and the timeline are not written yet.
+> **Status:** in progress. The app starts, builds in Docker and shows the site map (zones, buffers, sensors) and the live feed, with one marker per object. Alarms are raised, listed and acknowledged; the timeline and sensor states are not written yet.
 
 ## Run
 
@@ -22,6 +22,8 @@ docker compose up
 ```
 
 Alarms and acknowledgements are stored in SQLite on a Docker volume, and the recording always replays the same 20 minutes. Without `-v`, which removes the volume, a second run shows the first run's alarms next to the new ones, at the same times.
+
+A database file made by an older version of the app is refused at start, with a message: there are no migrations. Delete it and start again: `make clean` in development, `make reset` for Docker.
 
 ## Develop
 

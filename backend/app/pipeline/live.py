@@ -6,7 +6,9 @@ readers (the ticker, HTTP handlers) never see a half-applied message, and no loc
 "Now" is the picture clock, `now_ms`: the latest time from a sensor whose clock is trusted. A sensor in
 `untrusted_clock_sensors` (rf-2, whose clock runs ~2 s ahead, data-notes #8) is processed like
 any other, but its timestamps never move the clock. Never the wall clock, so a sped-up replay and the tests
-behave the same as a live feed.
+behave the same as a live feed. The clock starts once `clock_quorum` trusted sensors agree within MAX_AHEAD_MS, at
+process start and again after each feed reconnect, so one broken sensor clock cannot start it far ahead. Until then
+there is no picture, and detections are skipped.
 
 The picture is built once per second of that clock, by one step, when the clock enters a new whole second. A
 step sees what arrived before the line that moved the clock into its second, and is stamped with the whole
@@ -34,7 +36,8 @@ from app.pipeline.zones import Zone
 
 # A ts further ahead of the picture clock than this is a broken sensor clock, not a gap in the feed: a feed
 # silent for longer than the 10 s read timeout (runtime/ingest.py) reconnects, and that resets the clock. Normal
-# skew is ~2 s (rf-2, #2). Dropped and counted, so one bad ts can never carry the clock away.
+# skew is ~2 s (rf-2, #2). Dropped and counted, so one bad ts can never carry the clock away. The same distance is
+# how close the sensors' times must be to start the clock.
 MAX_AHEAD_MS = 60_000
 
 
@@ -60,12 +63,15 @@ class LiveState:
         alarm_open_checks: int,
         alarm_close_checks: int,
         pictures_kept: int,
+        clock_quorum: int,
     ) -> None:
         self.counters = Counters()  # cumulative: survive stream reconnects
         self.connected = False  # the sensor feed, as last reported by the ingest task
         self.connections = 0
-        self.now_ms: EpochMs | None = None  # picture clock; None until the first message from a trusted sensor
+        self.now_ms: EpochMs | None = None  # picture clock; None until trusted sensors agree (_start_clock)
         self._untrusted_clock_sensors = untrusted_clock_sensors
+        self._clock_quorum = clock_quorum
+        self._start_ts: dict[str, EpochMs] = {}  # before the clock starts: each trusted sensor's latest time
         self._cleaner = Cleaner(site_centre, self.counters)
         self._tracks = TrackStore(track_timeout_ms, self.counters)
         self._correlator = Correlator(
@@ -160,13 +166,14 @@ class LiveState:
         self._queue(self._alarms.interrupt())  # first: closes the open alarms at their last seen time
         self._reset_pending = False
         self.now_ms = None
+        self._start_ts.clear()
         self.picture = Picture(None, ())
         self._cleaner.clear()
         self._tracks.clear()
         self._correlator.clear()  # object ids go on counting: they never repeat
 
     def _too_far_ahead(self, ts: EpochMs) -> bool:
-        # The first message of a connection sets the clock unchecked: there is nothing to compare it with.
+        # Before the clock starts there is nothing to compare with: _start_clock checks those times against each other.
         if self.now_ms is not None and ts - self.now_ms > MAX_AHEAD_MS:
             self.counters.future_ts += 1
             return True
@@ -174,15 +181,30 @@ class LiveState:
 
     def _advance(self, sensor: str, ts: EpochMs) -> EpochMs | None:
         """Move the clock on a trusted sensor's time, and step if it entered a new second. Returns the clock: None
-        while no trusted sensor has set it."""
-        if sensor not in self._untrusted_clock_sensors and (self.now_ms is None or ts > self.now_ms):
-            self.now_ms = ts
+        until it has started."""
+        if sensor not in self._untrusted_clock_sensors:
+            if self.now_ms is None:
+                self._start_clock(sensor, ts)
+            elif ts > self.now_ms:
+                self.now_ms = ts
         if self.now_ms is None:
             return None
         at_ms = self.now_ms - self.now_ms % 1000
         if at_ms != self.picture.at_ms:  # a jump of several seconds runs one step, at the latest
             self._step(at_ms)
         return self.now_ms
+
+    def _start_clock(self, sensor: str, ts: EpochMs) -> None:
+        """Start the clock once `clock_quorum` trusted sensors' latest times lie within MAX_AHEAD_MS, at the latest of
+        them. A sensor whose clock is far off agrees with no one and is left out; once the clock runs, its lines are
+        too far ahead (dropped) or behind (they never move it)."""
+        self._start_ts[sensor] = max(ts, self._start_ts.get(sensor, ts))
+        times = sorted(self._start_ts.values())
+        for i in range(len(times) - self._clock_quorum, -1, -1):  # the latest agreeing group first
+            if times[i + self._clock_quorum - 1] - times[i] <= MAX_AHEAD_MS:
+                self.now_ms = times[i + self._clock_quorum - 1]
+                self._start_ts.clear()
+                return
 
     def _step(self, at_ms: EpochMs) -> None:
         self._tracks.expire(at_ms)

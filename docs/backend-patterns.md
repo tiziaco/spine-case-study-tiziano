@@ -93,6 +93,7 @@ class Settings(BaseSettings):
     correlation_gate_ground_m: float = 50.0      # person, vehicle, unknown
     fusion_fresh_s: float = 3.0              # tracks updated this recently make the object's position
     untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})   # never move the picture clock; env: '["rf-2"]'
+    clock_quorum: int = 2                    # trusted sensors that must agree within 60 s to start the clock
     alarm_open_checks: int = 3               # consecutive 1 s checks inside, to open
     alarm_close_checks: int = 5              # consecutive 1 s checks outside, to close as `left`
     ingest_enabled: bool = True              # off in API tests
@@ -170,6 +171,7 @@ async def lifespan(app: FastAPI):
         gate_ground_m=settings.correlation_gate_ground_m,
         fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
         untrusted_clock_sensors=settings.untrusted_clock_sensors,
+        clock_quorum=settings.clock_quorum,
         id_token=secrets.token_hex(4),   # makes object and alarm ids unique across restarts: `<token>-<n>`
         zones=zones,
         alarm_open_checks=settings.alarm_open_checks,
@@ -230,6 +232,13 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
+- **The clock starts when trusted sensors agree.** After a reset (and at process start) no line sets the clock alone:
+  `_start_clock` keeps each trusted sensor's latest time and starts the clock once `clock_quorum` (2) of them lie
+  within `MAX_AHEAD_MS` (60 s), at the latest of them. Until then there is no picture (`at_ms` null) and detections
+  are skipped and counted (`no_clock`), before dedup. A sensor whose clock is far off agrees with no one, and once the
+  clock runs its lines are dropped as `future_ts` or never move it. Tests that are about other rules start the clock
+  with one line (`clock_quorum=1` in `tests/lines.py` and `conftest.py`); the quorum has its own tests, and the replay
+  test runs with 2.
 - **Each step ends with the save**, once per second of picture clock: `LiveState` keeps the last `pictures_kept`
   in a `deque` and never rewrites one. A step for a second already saved adds none: the first line after a
   reconnect can land in the second saved just before the drop (ingest retries after 1 s and lines lag 0.3–1.2 s),

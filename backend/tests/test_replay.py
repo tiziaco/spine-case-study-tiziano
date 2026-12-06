@@ -41,7 +41,7 @@ class Replayed:
 def replayed(data_dir: Path) -> Replayed:
     zones = site_service.load_zones(data_dir)
     centre = site_service.centre(site_service.site_out(data_dir, zones))
-    live = live_state(site_centre=centre, zones=zones)
+    live = live_state(site_centre=centre, zones=zones, clock_quorum=2)  # as decided (config.py)
     pictures: dict[int, Picture] = {}
     copies: dict[int, dict] = {}
     raised: dict[str, int] = {}
@@ -83,7 +83,7 @@ def test_counters_match_the_clean_set_table(replayed: Replayed) -> None:
     assert c.detections - c.invalid - c.duplicates == 59_706  # first valid copy of each msg_id (#5)
     assert c.detections - c.invalid - c.duplicates - c.superseded == 59_704  # highest rev (#6)
     assert c.off_site == 0
-    assert c.no_clock == 0  # a tower's heartbeat starts the clock before rf-2 sends anything
+    assert c.no_clock == 0  # the first two tower heartbeats start the clock before any detection
     assert c.ts_seconds == 825  # rf-2 after its reboot (#2)
 
 

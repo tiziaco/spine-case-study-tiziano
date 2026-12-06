@@ -181,6 +181,56 @@ def test_a_ts_far_ahead_of_the_clock_is_dropped(live: LiveState, line: str) -> N
 
 
 @pytest.fixture
+def quorum() -> LiveState:
+    return live_state(clock_quorum=2)  # the decided value; the other tests start the clock with one line
+
+
+def test_the_clock_starts_when_two_trusted_sensors_agree(quorum: LiveState) -> None:
+    quorum.ingest(status(ts=T0 + 300))
+    assert quorum.now_ms is None and quorum.picture == Picture(None, ())
+    quorum.ingest(status(sensor="rf-2", ts=T0 + 400))  # an untrusted clock does not count
+    assert quorum.now_ms is None
+    quorum.ingest(status(sensor="tower-e", ts=T0))
+    assert quorum.now_ms == T0 + 300 and quorum.picture == Picture(T0, ())  # the later of the two; the step runs
+    assert quorum.saved_at(T0) is quorum.picture
+
+
+def test_a_detection_before_the_clock_starts_is_skipped(quorum: LiveState) -> None:
+    quorum.ingest(detection("n-1", ts=T0))
+    assert quorum.counters.no_clock == 1
+    quorum.ingest(status(sensor="tower-e", ts=T0))  # tower-n's time counts: the clock starts
+    assert quorum.now_ms == T0
+    quorum.ingest(detection("n-1", ts=T0))  # the same message again
+    assert quorum.counters.duplicates == 0  # the skipped copy did not claim the msg_id
+    assert len(next_step(quorum)) == 1
+
+
+def test_one_broken_clock_cannot_start_the_clock(quorum: LiveState) -> None:
+    broken = T0 + 3_600_000  # an hour ahead
+    quorum.ingest(status(ts=broken))
+    quorum.ingest(status(sensor="tower-e", ts=T0))  # 60 s or more apart: no agreement
+    assert quorum.now_ms is None
+    quorum.ingest(status(sensor="tower-s", ts=T0 + 500))
+    assert quorum.now_ms == T0 + 500
+    quorum.ingest(status(ts=broken + 2000))  # the broken clock's next line: too far ahead, dropped
+    assert quorum.now_ms == T0 + 500 and quorum.counters.future_ts == 1
+
+
+def test_a_broken_first_line_after_a_reconnect_leaves_no_save_ahead(quorum: LiveState) -> None:
+    quorum.ingest(status(ts=T0))
+    quorum.ingest(status(sensor="tower-e", ts=T0))
+    quorum.stream_disconnected()
+    quorum.stream_connected()
+    quorum.ingest(status(ts=T0 + 3_600_000))  # resets the picture, cannot start the clock alone
+    assert quorum.now_ms is None and quorum.picture == Picture(None, ())
+    quorum.ingest(status(sensor="tower-e", ts=T0 + 30_000))
+    quorum.ingest(status(sensor="tower-s", ts=T0 + 30_000))
+    assert quorum.picture.at_ms == T0 + 30_000
+    next_step(quorum)
+    assert quorum.saved_at(T0 + 3_600_000) is quorum.picture  # saving goes on: nothing was saved an hour ahead
+
+
+@pytest.fixture
 def guarded() -> LiveState:
     return live_state(zones=YARD)
 

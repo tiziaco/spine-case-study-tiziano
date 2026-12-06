@@ -67,7 +67,9 @@ def cleaned(line: str) -> Detection:
 
 
 def live_state(**overrides: object) -> LiveState:
-    """A LiveState with the decided values; rf-2's clock is not trusted, object ids start with `test-`."""
+    """A LiveState with the decided values; rf-2's clock is not trusted, object ids start with `test-`. One
+    exception: one trusted line starts the clock (decided: two), so a test about another rule needs no second
+    sensor. test_live.py tests the quorum, and the replay test runs with two."""
     defaults: dict = dict(
         site_centre=SITE_CENTRE,
         track_timeout_ms=TIMEOUT_MS,
@@ -80,6 +82,7 @@ def live_state(**overrides: object) -> LiveState:
         alarm_open_checks=3,
         alarm_close_checks=5,
         pictures_kept=900,
+        clock_quorum=1,
     )
     return LiveState(**(defaults | overrides))
 

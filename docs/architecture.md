@@ -39,7 +39,7 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 
 | # | Stage | Responsibility | Handles |
 |---|---|---|---|
-| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock) from its first line, so one that sends nothing keeps the last picture. The saved pictures are kept. When the picture starts fresh (a new connection's first line, or process start), every alarm still open closes as "interrupted" at its last seen time, never before it opened. Object ids never repeat, across restarts too. | — |
+| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock) from its first line, so one that sends nothing keeps the last picture. The clock starts again once two trusted sensors agree within 60 s, so one broken sensor clock cannot start it. The saved pictures are kept. When the picture starts fresh (a new connection's first line, or process start), every alarm still open closes as "interrupted" at its last seen time, never before it opened. Object ids never repeat, across restarts too. | — |
 | 2 | **Parse** | JSON decode; skip and count bad lines. Route `status` vs `detection`. | #1 |
 | 3 | **Validate / normalise** | Drop rows without a valid position; swap `lat`/`lon` back when that puts the point on site (within 10 km of the sensors' mean position); convert `ts` to integer ms. | #2, #3, #4 |
 | 4 | **Dedup** | Keep the first *valid* copy per `msg_id` (validation runs first). Bounded by a TTL. | #5 |

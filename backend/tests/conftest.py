@@ -8,6 +8,7 @@ os.environ["APP_DATABASE_URL"] = "sqlite+aiosqlite://"  # in-memory
 os.environ["APP_INGEST_ENABLED"] = "false"
 os.environ["APP_STATIC_DIR"] = "/nonexistent"  # never serve a local UI build in tests
 os.environ["APP_DATA_DIR"] = str(DATA_DIR)  # independent of the working directory
+os.environ["APP_CLOCK_QUORUM"] = "1"  # one trusted line starts the clock, as in tests/lines.py live_state()
 
 from collections.abc import AsyncIterator  # noqa: E402
 

@@ -65,6 +65,7 @@ async def lifespan(app: FastAPI):
         gate_ground_m=settings.correlation_gate_ground_m,
         fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
         untrusted_clock_sensors=settings.untrusted_clock_sensors,
+        clock_quorum=settings.clock_quorum,
         id_token=secrets.token_hex(4),  # makes object and alarm ids unique across restarts: `<token>-<n>`
         zones=zones,
         alarm_open_checks=settings.alarm_open_checks,

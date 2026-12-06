@@ -32,24 +32,29 @@ class SensorMonitor:
         self._counters = counters
         self._reported: dict[str, SensorState] = dict.fromkeys(self._ids, "ok")  # the last valid heartbeat's state
         self._heard_ms: dict[str, EpochMs] = {}  # the picture clock at its last line; empty until start()
-        self._states: dict[str, SensorHealth] = {}  # what the pictures show; empty until the first start()
+        self._states: dict[str, SensorHealth] = {}  # what the pictures show; empty until start()
+        self._previous: dict[str, SensorHealth] = {}  # the states a clear() set aside, for the next start()
 
     def clear(self) -> None:
-        """A fresh picture: no times, every reported state back to ok. The states stay until the next start(), which
-        compares with them. Only a step reads them, and no step runs before the clock starts."""
+        """A fresh picture: no times, no states, every reported state back to ok. The states are set aside for the
+        next start() to compare with. A second clear before that start keeps the first one's: they are what the log
+        last said."""
         self._reported = dict.fromkeys(self._ids, "ok")
         self._heard_ms.clear()
+        if self._states:
+            self._previous, self._states = self._states, {}
 
     def start(self, now_ms: EpochMs) -> list[SensorHealth]:
         """The clock started: every sensor is heard now and is ok since now. Returns the sensors that were not ok
         before (after a feed reconnect), in sensors.json order, like check(). At process start: none."""
         changes = []
         for sensor in self._ids:
-            previous = self._states.get(sensor)
             self._heard_ms[sensor] = now_ms
             self._states[sensor] = SensorHealth(sensor, "ok", now_ms)
+            previous = self._previous.get(sensor)
             if previous is not None and previous.state != "ok":
                 changes.append(self._states[sensor])
+        self._previous = {}
         return changes
 
     def heard(self, sensor: object, now_ms: EpochMs | None) -> None:
@@ -80,5 +85,5 @@ class SensorMonitor:
         return changes
 
     def states(self) -> tuple[SensorHealth, ...]:
-        """One per configured sensor, in sensors.json order. Empty before the first start()."""
+        """One per configured sensor, in sensors.json order. Empty before start()."""
         return tuple(self._states.values())

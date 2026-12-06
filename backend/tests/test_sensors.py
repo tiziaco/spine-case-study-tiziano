@@ -100,6 +100,7 @@ def test_clear_then_start_is_all_ok_again_and_reports_who_was_not(monitor: Senso
     monitor.heard("rf-2", T0 + 1000)
     assert [h.state for h in monitor.check(T0 + 5000)] == ["silent", "booting"]
     monitor.clear()
+    assert monitor.states() == () and monitor.check(T0 + 6000) == []  # nothing to check until the clock starts
     ok = [SensorHealth("tower-n", "ok", T0 + 60_000), SensorHealth("rf-2", "ok", T0 + 60_000)]
     assert monitor.start(T0 + 60_000) == ok  # a change for each: the log follows the pictures
     assert monitor.check(T0 + 60_000) == [] and list(monitor.states()) == ok
@@ -118,3 +119,14 @@ def test_a_site_with_no_sensors_has_no_states(counters: Counters) -> None:
     empty.start(T0)
     empty.heard("tower-n", T0)
     assert empty.check(T0 + 5000) == [] and empty.states() == () and counters.unknown_sensor == 1
+
+
+def test_two_clears_before_a_start_still_report_who_was_not_ok(monitor: SensorMonitor) -> None:
+    monitor.start(T0)
+    monitor.heard("rf-2", T0 + 1000)
+    monitor.check(T0 + 5000)  # tower-n silent
+    monitor.clear()
+    monitor.clear()  # a second reconnect before the clock started again
+    assert monitor.start(T0 + 60_000) == [SensorHealth("tower-n", "ok", T0 + 60_000)]
+    monitor.clear()
+    assert monitor.start(T0 + 120_000) == []  # reported once: the next start compares with the ok states

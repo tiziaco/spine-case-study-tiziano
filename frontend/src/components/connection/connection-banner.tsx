@@ -4,9 +4,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import type { ConnectionStatus } from "@/lib/api/events"
 import { messages } from "@/lib/messages"
 
-// How long the picture clock may stand still before the picture counts as stale. It follows the latest sensor
-// time, which the 2 s heartbeats often carry (detections arrive 0.3–5.5 s late), so in the recording it
-// stands still for up to 2.0 s while data flows normally. Plus a 1 s tick and a 1 s re-check: 5 s, not 3.
+// How long the picture clock may stand still before the picture counts as stale. The backend builds one picture
+// per second of the picture clock, so `at_ms` moves once a second while data flows (the longest wait between two
+// pictures in the recording is 1.3 s). Plus a 1 s tick, a 1 s re-check and room for a short stall: 5 s.
 const STALE_AFTER_MS = 5_000
 
 // For an operator, a frozen map that looks live is the worst failure: this stays up until the picture moves

@@ -88,7 +88,7 @@ describe("OperatorScreen", () => {
   it("renders the picture's objects on the map", () => {
     mockSite({ isSuccess: true, data: site })
     mockStream("live")
-    const drone: PictureObject = { id: "d", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
+    const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
     mockPicture({ isPending: false, data: { at_ms: 0, objects: [drone] } })
     render(<OperatorScreen />)
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 objects")

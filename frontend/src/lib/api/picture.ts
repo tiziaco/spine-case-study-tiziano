@@ -10,11 +10,11 @@ export type PictureObject = {
   lat: number
   lon: number
   sensors: string[] // contributing sensors
-  last_seen_ms: number
+  last_seen_ms: number // picture-clock time of its latest detection; never after at_ms
 }
 
 export type Picture = {
-  at_ms: number | null // the picture clock: latest sensor time processed; null before the first message
+  at_ms: number | null // the whole second of the picture clock this picture was built on; null before the first one
   objects: PictureObject[]
 }
 

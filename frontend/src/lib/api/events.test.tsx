@@ -6,7 +6,7 @@ import { applyEvent, useEventStream } from "./events"
 import { type Picture, type PictureObject, pictureKeys } from "./picture"
 
 const drone: PictureObject = {
-  id: "rf-1:RF-1-1:1000",
+  id: "a3f9c2e1-1",
   object_class: "drone",
   lat: 48.31,
   lon: 11.91,

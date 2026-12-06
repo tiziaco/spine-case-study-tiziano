@@ -22,8 +22,10 @@ def monitor(counters: Counters) -> SensorMonitor:
 def test_no_states_before_the_start_then_every_sensor_is_ok(monitor: SensorMonitor) -> None:
     assert monitor.states() == () and monitor.check(T0) == []
     monitor.start(T0 + 300)
-    assert monitor.states() == (SensorHealth("tower-n", "ok", T0 + 300), SensorHealth("rf-2", "ok", T0 + 300))
+    assert monitor.states() == (SensorHealth("tower-n", "ok", T0), SensorHealth("rf-2", "ok", T0))  # whole second
     assert monitor.check(T0) == []  # a start is not a change
+    assert monitor.check(T0 + 5000) == []  # silence counts from the start itself: 4.7 s
+    assert monitor.check(T0 + 6000)[0] == SensorHealth("tower-n", "silent", T0 + 300)
 
 
 def test_silent_at_exactly_the_limit_since_the_last_message(monitor: SensorMonitor) -> None:

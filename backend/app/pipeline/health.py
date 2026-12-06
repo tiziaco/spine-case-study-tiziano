@@ -45,12 +45,14 @@ class SensorMonitor:
             self._previous, self._states = self._states, {}
 
     def start(self, now_ms: EpochMs) -> list[SensorHealth]:
-        """The clock started: every sensor is heard now and is ok since now. Returns the sensors that were not ok
-        before (after a feed reconnect), in sensors.json order, like check(). At process start: none."""
+        """The clock started: every sensor is heard now, and ok since the whole second of the first step, which shows
+        it. Returns the sensors that were not ok before (after a feed reconnect), in sensors.json order, like check().
+        At process start: none."""
+        since_ms = now_ms - now_ms % 1000
         changes = []
         for sensor in self._ids:
-            self._heard_ms[sensor] = now_ms
-            self._states[sensor] = SensorHealth(sensor, "ok", now_ms)
+            self._heard_ms[sensor] = now_ms  # silence is measured from the start itself
+            self._states[sensor] = SensorHealth(sensor, "ok", since_ms)
             previous = self._previous.get(sensor)
             if previous is not None and previous.state != "ok":
                 changes.append(self._states[sensor])

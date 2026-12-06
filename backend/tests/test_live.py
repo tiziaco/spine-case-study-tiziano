@@ -365,7 +365,7 @@ def test_a_reconnect_into_a_second_already_saved_adds_no_save(live: LiveState, f
 
 def test_every_sensor_is_ok_since_the_clock_started(live: LiveState) -> None:
     live.ingest(status(ts=T0 + 300))
-    assert live.picture.at_ms == T0 and live.picture.sensors == all_ok(T0 + 300)
+    assert live.picture.at_ms == T0 and live.picture.sensors == all_ok(T0)  # the step's second, not after it
 
 
 def test_a_sensor_that_never_sends_is_silent_5_s_after_the_start(live: LiveState) -> None:
@@ -420,7 +420,7 @@ def test_a_line_that_is_not_kept_still_counts_as_a_message(live: LiveState, line
     live.ingest(status(ts=T0 + 4500))
     live.ingest(line)  # heard at 4.5 s
     live.ingest(status(ts=T0 + 9000))  # without it tower-e was last heard at 0.1 s: silent
-    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0 + 100)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0)
 
 
 @pytest.mark.parametrize(

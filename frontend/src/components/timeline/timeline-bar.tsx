@@ -7,6 +7,8 @@ import { formatSiteTime, roundToSecond } from "@/lib/time"
 
 // The screen asks for a picture once the thumb rests, never once per pixel.
 const DEBOUNCE_MS = 150
+// The thumb's width (`size-3` in components/ui/slider.tsx), which the slider keeps inside the track.
+const THUMB_PX = 12
 
 type TimelineBarProps = {
   range: TimelineRange | null // null: nothing to scrub over yet, the slider is disabled
@@ -25,6 +27,9 @@ export function TimelineBar({ range, reviewAtMs, timeZone, onReview }: TimelineB
   useEffect(() => () => clearTimeout(timer.current), [])
 
   if (range === null) {
+    // The slider below is a new one: a drag on the old one never gets its release. Forget the thumb; a pending
+    // send still goes, it is the operator's last T.
+    if (movingMs !== null) setMovingMs(null)
     return (
       <div className="pb-5">
         <Slider value={[0]} min={0} max={1} disabled />
@@ -67,9 +72,14 @@ export function TimelineBar({ range, reviewAtMs, timeZone, onReview }: TimelineB
           onValueCommitted={release}
         />
         {labelMs !== null && (
+          // At the thumb's centre: the slider keeps the thumb (12 px) inside the track, so its centre runs from 6 px
+          // to 100% − 6 px. Shifted by the same fraction of its own width, so it never hangs past either end.
           <span
-            className="absolute top-full mt-1 -translate-x-1/2 whitespace-nowrap"
-            style={{ left: `${fraction * 100}%` }}
+            className="absolute top-full mt-1 whitespace-nowrap"
+            style={{
+              left: `calc(${THUMB_PX / 2}px + ${fraction} * (100% - ${THUMB_PX}px))`,
+              transform: `translateX(${-fraction * 100}%)`,
+            }}
           >
             {formatSiteTime(labelMs, timeZone)}
           </span>

@@ -100,6 +100,15 @@ describe("TimelineBar", () => {
     expect(slider.props!.disabled).toBe(true)
     expect(screen.queryByText(/GMT/)).not.toBeInTheDocument()
   })
+  it("forgets a drag cut short by the range going away", () => {
+    // The slider is replaced while disabled, so the release never comes (a feed reconnect, mid-drag).
+    const { rerender } = render(bar())
+    move(T0 + 131_000)
+    rerender(bar({ range: null }))
+    rerender(bar())
+    expect(slider.props!.value).toEqual([RANGE.toMs]) // live: the thumb follows the right end again
+    expect(screen.queryByText("02:52:11 GMT+2")).not.toBeInTheDocument()
+  })
   it("drops a pending send when it unmounts", () => {
     const { unmount } = render(bar())
     move(T0 + 131_000)

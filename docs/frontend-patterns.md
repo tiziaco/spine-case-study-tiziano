@@ -448,7 +448,9 @@ const alarmed = useMemo(
   pixel and nearby positions share cache entries. A thumb released at the right end returns to live; "at the right
   end" is decided as the thumb moves, so a right end that moved on meanwhile still counts. In live the thumb follows
   the right end; in review it stays at `T`, at the left end if `T` has fallen behind it, with `T` still named under
-  it.
+  it. The label sits at the thumb's centre, which the slider keeps inside the track (`thumbAlignment="edge"`), and
+  never hangs past either end. A range that goes `null` mid-drag replaces the slider, so its release never comes:
+  the bar then forgets the thumb (a pending send still goes).
 - **The review bar** (amber, across the top of the map, with an amber frame around it) names the picture on screen
   and holds the one "Back to live" button: the save at `T` and how long ago on the picture clock; a save older than
   `T` (a feed gap) with both times; no save at or before `T` (`at_ms: null`); the first read in flight; the next
@@ -458,8 +460,10 @@ const alarmed = useMemo(
 - **Marking at T**, from the alarm list: an object is alarmed when its alarm has `opened_at_ms ≤ T` and
   `closed_at_ms` is null or `> T` (the closed time is the first second outside the zone), and drawn as
   acknowledged when `ack.acked_at_ms ≤ T`. `T` here is the time of the picture on screen, which differs from the
-  slider's `T` only inside a feed gap. An alarm that matters at `T` closed less than 15 minutes ago, so
-  `GET /api/alarms` still returns it.
+  slider's `T` only inside a feed gap. The marking reads the cached list, which only `visibleAlarms` filters for
+  display, so an alarm stays in it until the list is fetched again. One case loses a marking: the operator stays in
+  review until `T` is more than 15 minutes behind live, and the browser's event stream then reconnects. The fetch
+  drops acknowledged alarms closed more than 15 minutes ago, and one that covered `T` is no longer drawn there.
 
 ## Error handling: the server's words never reach the user
 

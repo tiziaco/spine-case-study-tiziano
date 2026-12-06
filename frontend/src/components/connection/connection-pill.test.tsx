@@ -36,6 +36,14 @@ describe("ConnectionPill", () => {
     expect(container.querySelector("[data-beat]")).not.toBe(first)
   })
 
+  it("is the shadcn badge, red when unreachable, and lets the ring out past its edge", () => {
+    render(<ConnectionPill state="unreachable" beatAt={null} />)
+    const pill = screen.getByText(messages.status.unreachable)
+    expect(pill).toHaveAttribute("data-slot", "badge")
+    expect(pill).toHaveClass("text-destructive", "overflow-visible")
+    expect(pill).not.toHaveClass("text-foreground", "overflow-hidden")
+  })
+
   it("does not beat unless connected", () => {
     const { container } = render(<ConnectionPill state="unreachable" beatAt={1} />)
     expect(container.querySelector("[data-beat]")).not.toBeInTheDocument()

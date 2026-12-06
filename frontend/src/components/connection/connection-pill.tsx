@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge"
 import type { ConnectionStatus } from "@/lib/api/events"
 import { messages } from "@/lib/messages"
 import { cn } from "@/lib/utils"
@@ -21,14 +22,16 @@ const DOT: Record<Connection, string> = {
 
 // A pill with a dot. Connected, a ring goes out from the dot each time `beatAt` changes (a new picture, about once a
 // second), so the operator sees pictures arriving, not only an open connection. The key remounts the ring, which
-// replays its one-shot animation. No ring under reduced motion: it rests invisible.
+// replays its one-shot animation. No ring under reduced motion: it rests invisible. The badge clips its content; the
+// ring goes past its edge, so not this one.
 export function ConnectionPill({ state, beatAt }: { state: Connection; beatAt: number | null }) {
   return (
-    <span
+    <Badge
+      variant="outline"
       aria-live="polite"
       className={cn(
-        "inline-flex h-5 items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap",
-        state === "unreachable" ? "border-destructive/50 text-destructive" : "border-border",
+        "gap-1.5 overflow-visible",
+        state === "unreachable" && "border-destructive/50 text-destructive",
         state === "connecting" && "text-muted-foreground",
       )}
     >
@@ -39,6 +42,6 @@ export function ConnectionPill({ state, beatAt }: { state: Connection; beatAt: n
         <span className={cn("relative size-2 rounded-full", DOT[state])} />
       </span>
       {messages.status[state]}
-    </span>
+    </Badge>
   )
 }

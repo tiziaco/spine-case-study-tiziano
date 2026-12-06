@@ -22,13 +22,14 @@ frontend/
       screen/
         operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
         operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
-        operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection and sensor banners
+        operator-screen.tsx          # the one screen: map | sensor block and alarm panel, timeline bar, connection banner
         operator-screen.test.tsx
       ui/                      # shadcn primitives (Base UI variant); slider.tsx for the timeline
       map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
       timeline/                # timeline-bar.tsx (the slider), review-bar.tsx (the amber bar in review)
-      connection/              # connection-banner.tsx, sensor-banner.tsx
+      connection/              # connection-banner.tsx (useConnectionProblem + the banner)
+      sensors/                 # sensor-faults.tsx: the sensor block
     lib/
       api/                     # the backend client, one module per backend resource
         fetcher.ts             # apiFetch + ApiError
@@ -239,7 +240,7 @@ export type Picture = {
   at_ms: number | null          // null when there is no picture (before the first step, or nothing saved at T)
   oldest_at_ms: number | null   // the oldest saved picture: the timeline's left end
   objects: PictureObject[]
-  sensors: SensorHealth[]       // empty until sensor states are built
+  sensors: SensorHealth[]       // one per sensor of the site; empty when there is no picture
 }
 
 export const pictureKeys = {
@@ -323,7 +324,7 @@ queries read.
 export type ServerEvent =
   | { type: "tracks"; data: Picture }                              // 1 Hz
   | { type: "alarm"; data: Alarm }                                 // opened, updated, closed, acked
-  | { type: "sensor"; data: SensorHealth }                         // on change
+// Sensor states arrive in `tracks`: there is no `sensor` event.
 
 export type ConnectionStatus = "connecting" | "live" | "reconnecting"
 
@@ -333,8 +334,6 @@ export function applyEvent(queryClient: QueryClient, event: ServerEvent) {
       return queryClient.setQueryData(pictureKeys.live, (prev?: Picture) => prev && { ...prev, ...event.data })
     case "alarm":
       return queryClient.setQueryData(alarmKeys.list, (prev?: Alarm[]) => upsertAlarm(prev, event.data))
-    case "sensor":
-      return queryClient.setQueryData(pictureKeys.live, (prev?: Picture) => prev && upsertSensor(prev, event.data))
   }
 }
 
@@ -366,7 +365,7 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
           reopen = setTimeout(open, REOPEN_AFTER_MS)
         }                                                    // otherwise it retries by itself
       }
-      for (const type of ["tracks", "alarm", "sensor"] as const) {
+      for (const type of ["tracks", "alarm"] as const) {
         source.addEventListener(type, (e) => {
           const event = { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent
           applyEvent(queryClient, event)
@@ -388,8 +387,9 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
 }
 ```
 
-- `useEventStream` is called **once**, in `operator-screen.tsx`. Its result feeds the connection banner, and
-  `status !== "connecting"` enables `usePicture`: site, then events, then the snapshot.
+- `useEventStream` is called **once**, in `operator-screen.tsx`. Its result goes to `useConnectionProblem`, whose
+  text feeds the connection banner and hides the sensor block, and `status !== "connecting"` enables `usePicture`:
+  site, then events, then the snapshot.
 - `EventSource` reconnects by itself after network errors, but gives up for good if the server answers with
   an error status (`readyState === CLOSED`). The hook closes it and opens a new one after a delay.
 - **Connected is not the same as up to date.** The SSE connection can be fine while the backend has lost the
@@ -411,13 +411,15 @@ For an operator, a frozen map that looks live is the worst failure. Live-data pr
 banner over the map (`reconnecting`, or stale for N s), never as a toast that disappears. Live queries use
 `meta: { silentError: true }` so the central handler doesn't also toast them.
 
-### Sensor banner
+### Sensor block
 
-A sensor in state `booting` or `silent` gets a persistent banner as well: its name, its state and since when
-(`since_ms`, as a duration on the picture clock). It clears when the sensor is `ok` again and needs no
-acknowledgement. The sensor's map marker changes with the state. In review mode the markers show the snapshot's
-sensor states. The banner always shows the live state, like the alarm list. When the whole picture is stale, the
-connection banner replaces it. Its copy goes in `messages.ts` like the rest.
+A block pinned at the top of the alarm panel, one row per sensor that is `booting` or `silent`, oldest first, then
+by id (`sensorFaults` in `lib/api/picture.ts`). A row shows the sensor's id and state, then since when: the site
+time of `since_ms` and the duration to the live `at_ms`, both on the picture clock. It clears when the sensor is
+`ok` again and needs no acknowledgement. The block always reads the live picture, like the alarm list; in review its
+title reads `Sensors · live`. It is hidden while the connection banner shows, because then the states are out of
+date. The sensor's map marker follows the picture on screen: hollow when booting, grey and dashed when silent, so in
+review the markers show the states at `T`. Its copy goes in `messages.ts` like the rest.
 
 ## Live and review mode
 
@@ -438,7 +440,8 @@ const alarmed = useMemo(
   live one keeps updating from SSE (the alarm list's durations and the slider's right end read it, and "back to
   live" is instant), and the snapshot. With no frame yet the map is empty, never the live picture.
 - The **alarm list stays live in both modes**: reviewing the past must not hide a new alarm. In review its title
-  reads `Alarms · live`. Both banners keep their place and their rules: they report on the live side.
+  reads `Alarms · live`. The connection banner and the sensor block keep their place and their rules: they report
+  on the live side.
 - **The range** is `timelineRange(live)`: from `max(oldest_at_ms, at_ms − 15 min)` to the live `at_ms`. After a
   backend restart it starts at the first save; after a feed gap 900 saves reach back further than 15 minutes, which
   is why the `max`. It is `null` (slider disabled) with no clock, nothing saved, a single save, or a clock behind the
@@ -737,7 +740,8 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
   `applyEvent` for `tracks` and `alarm` (on a
   real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
   duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), the operator store
-  (trimmed, blank is none). `upsertSensor` comes with sensor states.
+  (trimmed, blank is none), `sensorFaults` (none when all are ok; oldest first, then by id; the picture's array
+  untouched), `applyEvent` keeping the `sensors` array while no state changes (so the markers do not re-render).
 - **Hooks on a real `QueryClient`**, with `fetch` stubbed: `useSnapshot` (nothing read while live, the previous
   frame kept while the next loads).
 - **Components that branch**: the timeline bar (one debounced, rounded `T`; release sends at once; the right end
@@ -746,7 +750,9 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
   with its reason, acknowledged without a button, the button disabled without a name, the 15-minute filter, an
   unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the operator
   field; review and back to live, the alarm list unchanged in review, the marking as of the picture on screen, the
-  banner in review), the connection banner (live, reconnecting, stale). Mock only the hook that needs a server, keeping the
+  banner in review; the sensor block shown, cleared on `ok`, replaced by the connection banner, live in review while
+  the markers follow `T`), `useConnectionProblem` (live, reconnecting, stale), the sensor block (a silent and a
+  booting row, the order, the heading in review, no clock), sensor markers (the three looks and labels). Mock only the hook that needs a server, keeping the
   module's pure functions real (`vi.mock("@/lib/api/alarms", async (original) => ({ ...(await original()),
   useAcknowledgeAlarm: vi.fn() }))`), not `fetch`, and assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
   tests mock `components/map/site-map` and check it gets the site.

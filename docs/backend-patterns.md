@@ -26,7 +26,7 @@ backend/
       correlate.py           # sensor tracks → objects (same class, distance gate), fused position
       zones.py               # build_zones (buffers in UTM 32N) + point-in-zone, from parsed GeoJSON
       alarms.py              # alarm state machine (3 s inside to open, 5 s outside to close) → AlarmChange
-      health.py              # sensor state: ok / booting / silent after 5 s (the SensorHealth type; the check is not built)
+      health.py              # SensorMonitor: ok / booting / silent after 5 s, checked in the step
       live.py                # LiveState: wires the stages, owns all in-memory state, saves one picture per picture-clock second
     services/
       alarms/                # service.py, repository.py, exceptions.py, __init__.py
@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     fusion_fresh_s: float = 3.0              # tracks updated this recently make the object's position
     untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})   # never move the picture clock; env: '["rf-2"]'
     clock_quorum: int = 2                    # trusted sensors that must agree within 60 s to start the clock
+    sensor_silent_s: float = 5.0             # no message of any kind this long (picture clock): silent
     alarm_open_checks: int = 3               # consecutive 1 s checks inside, to open
     alarm_close_checks: int = 5              # consecutive 1 s checks outside, to close as `left`
     ingest_enabled: bool = True              # off in API tests
@@ -103,8 +104,6 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     return Settings()
 ```
-
-Decided values that still need a setting: sensor silent after 5 s.
 
 ## Time
 
@@ -128,8 +127,8 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
   It takes plain values (site centre, track timeout, the two correlation gates, the fusion freshness, the
-  untrusted clock sensors, the id token, the zones, the two alarm counts, the number of pictures kept), not
-  `Settings`: `pipeline/` imports nothing from the app.
+  untrusted clock sensors, the id token, the zones, the two alarm counts, the number of pictures kept, the sensor
+  ids and the silence limit), not `Settings`: `pipeline/` imports nothing from the app.
 - The pending alarm changes are a dict: the latest change per alarm id. A change is the alarm's whole state, so a
   newer one replaces an older one. Writes stay at one per changed alarm per tick at any replay speed, and a
   database outage cannot grow the queue.
@@ -177,6 +176,8 @@ async def lifespan(app: FastAPI):
         alarm_open_checks=settings.alarm_open_checks,
         alarm_close_checks=settings.alarm_close_checks,
         pictures_kept=settings.history_window_s,   # one picture per second: the window in seconds
+        sensors=[sensor.id for sensor in app.state.site.sensors],
+        sensor_silent_ms=round(settings.sensor_silent_s * 1000),
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
@@ -212,6 +213,7 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
                         backoff = 1.0        # reset on data, not on connect
                         try:
                             live.ingest(line)
+                            log_sensor_changes(live)   # the sensor state changes this line's step found
                         except Exception:
                             logger.exception("ingest_failed")   # a bug, not bad data: skip the line, keep reading
                 logger.warning("stream_ended")
@@ -228,7 +230,8 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
 
 - **A new connection starts a fresh picture, from its first line.** `stream_connected()` marks a reset; the first
   line the connection delivers clears the tracks, the objects, the picture, the dedup and revision keys and the
-  picture clock (counters, the object id counter and the saved pictures stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
+  picture clock (counters, the object id counter and the saved pictures stay). Every sensor is `ok` again once the
+  clock restarts. The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
@@ -317,10 +320,11 @@ async def tick(state: State) -> None:
   never reach the other screens.
 - **The ticker decides nothing.** Zone checks, alarm changes and picture saves happen in the pipeline. The ticker
   persists and publishes what is pending.
-- **Sensor state changes need a publisher too.** A sensor that turns silent sends nothing, so the pipeline's
-  per-second step detects it and queues the change, and the ticker publishes it as a `sensor` event. The
-  per-second step exists (`LiveState._step`) and ends with the picture save; the sensor check is not built. It
-  goes in before the save, and is not among the three steps above yet.
+- **Sensor states travel in the picture.** A sensor that turns silent sends nothing, so the per-second step
+  (`LiveState._step`) checks the sensors before it builds the picture, and every picture carries each sensor's
+  state. The `tracks` event and both snapshot reads bring them; there is no `sensor` event. The ingest task logs
+  each change after the line that caused it, from `live.take_sensor_changes()` (`sensor_silent` at WARNING,
+  `sensor_booting` and `sensor_ok` at INFO), because the pipeline never logs.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
@@ -677,9 +681,11 @@ logger.info("alarm_opened", extra={"alarm_id": alarm.id, "zone_id": alarm.zone_i
 
 - Event names are snake_case; data goes in `extra`, never in an f-string. `logging.basicConfig(level=logging.INFO)` once in `main.py`.
 - **No per-message logs at INFO.** At ~50 msg/s they bury everything else. Data-quality events (bad line,
-  repaired swap, duplicate, superseded revision) increment counters on `LiveState`; `/api/health` exposes them and
+  repaired swap, duplicate, superseded revision, unknown sensor) increment counters on `LiveState`; `/api/health` exposes them and
   the ticker logs a `pipeline_stats` summary every 60 s.
-- Log state changes, not states: `alarm_opened`, `alarm_closed`, `sensor_silent`, `stream_disconnected`.
+- Log state changes, not states: `alarm_opened`, `alarm_closed`, `sensor_silent` (WARNING), `sensor_booting`,
+  `sensor_ok`, `stream_disconnected`. The three sensor events come from the ingest task, with `sensor` and
+  `since_ms` in `extra`.
 
 ## Testing
 
@@ -694,9 +700,19 @@ pytest + pytest-asyncio.
   (zone, class, opened and closed second exactly, not within a tolerance, close reason, and the step each was
   raised on, 2 s after it opened): seven close as `left`, the 538 s person as `lost`.
   Assert none for the hovering drone, the grazing drone, or any `unknown`, `bird` or `vehicle`.
+  Assert exactly seven sensor changes (`rf-2` silent at 455 s, booting at 456 s, ok at 458 s; `tower-s` silent at
+  905 s, ok at 908 s; `tower-e` silent at 1116 s, ok at 1156 s), the same seven for the log, `tower-e` ok in the
+  saved picture at 1100 s and silent in the one at 1130 s, and `unknown_sensor` at 0.
+- **Sensor monitor**: `test_sensors.py` calls `SensorMonitor` by hand: silent at exactly 5,000 ms, since its last
+  message; booting and ok since the checking step; a sensor never heard; an unknown name (`unknown_sensor`);
+  a `sensor` field that is not text.
 - **Constructed input**, for cases the recording does not contain: two intruders in one zone; one object in two
   zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; an object that leaves
-  and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent; a restart with an alarm open.
+  and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent (silent at
+  5 s, the object ends at 10 s, the alarm closes as `lost`); a restart with an alarm open. For sensor states: a hole
+  in the whole feed (nobody turns silent while the clock is stopped; after an 8 s hole every sensor is silent for one
+  step), a feed reconnect (every sensor `ok` again), lines that are not kept still count as messages, and a line is
+  stamped with the clock it moved.
 - **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`. Service tests use
   a `session_factory` fixture without the app; route tests call the app with
   `httpx.AsyncClient(transport=ASGITransport(app))` and set the picture clock by ingesting a heartbeat.

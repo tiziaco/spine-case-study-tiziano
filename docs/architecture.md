@@ -48,7 +48,7 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 | 7 | **Correlate** | Group sensor tracks that see the same physical object into one **object**. A new track joins the nearest live object of the same class that has no track from that sensor, within 150 m (drone, bird) or 50 m (person, vehicle, unknown), and stays with it for life. Otherwise it starts a new object. Position: the tracks updated in the last 3 s, weighted by each detection's stated error. One sensor is enough. The object ends when its last track expires. | one object = 3–6 tracks |
 | 8 | **Zones** | Point-in-zone for each object in a local metric CRS (UTM 32N), holes respected, buffers applied. | hole, buffer |
 | 9 | **Alarm engine** | Once per second of picture clock, for each object whose class is in the zone's `alarm_classes`: open after 3 consecutive checks inside (opened time is the first), close as "left" after 5 consecutive checks outside (closed time is the first), close as "lost" when the object ends with its last known position inside the zone (one last seen outside closes as "left"). Coming back after a close opens a new alarm. | flicker, one-frame hits |
-| — | **Sensor health** | Per sensor: `ok` or `booting` from its last heartbeat, `silent` after 5 s of picture clock with no message of any kind, measured by arrival. | #10, #11, #12 |
+| — | **Sensor health** | Per sensor: `ok` or `booting` from its last heartbeat, `silent` after 5 s of picture clock with no message of any kind, measured by arrival. Checked in the 1 s step, before the picture is built. Every line that parses and names a sensor counts as a message, kept or not. A clock start (process start, feed reconnect) makes every sensor `ok`. | #10, #11, #12 |
 
 The rules in stages 6–9 and sensor health are decided. The numbers from the recording behind each one are in
 `DECISIONS.md`.
@@ -82,7 +82,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
-| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts`, with its own `at_ms` (default: the live picture): `{at_ms, oldest_at_ms, objects, sensors}`, as the system knew them then. `oldest_at_ms` is the oldest saved picture, the timeline's left end. With nothing saved at or before `ts`, `at_ms` is `null` and there are no objects; a `ts` in the future returns the newest save. No alarm data: the browser marks an object at `T` from the alarm list, as alarmed when its alarm has `opened_at_ms ≤ T` and `closed_at_ms` is null or `> T`, and as acknowledged when `acked_at_ms ≤ T`. Used on connect and by the timeline. `sensors` is empty until sensor states are built. |
+| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts`, with its own `at_ms` (default: the live picture): `{at_ms, oldest_at_ms, objects, sensors}`, as the system knew them then. `oldest_at_ms` is the oldest saved picture, the timeline's left end. With nothing saved at or before `ts`, `at_ms` is `null` and there are no objects; a `ts` in the future returns the newest save. No alarm data: the browser marks an object at `T` from the alarm list, as alarmed when its alarm has `opened_at_ms ≤ T` and `closed_at_ms` is null or `> T`, and as acknowledged when `acked_at_ms ≤ T`. Used on connect and by the timeline. `sensors` has one entry per sensor in `sensors.json`: id, state, since when. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. A closed and acknowledged alarm leaves the list 15 minutes of picture clock after it closed. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |
@@ -92,9 +92,8 @@ SSE events:
 
 | Event | When | Payload |
 |---|---|---|
-| `tracks` | every 1 s | picture clock `at_ms`, objects with position, class, contributing sensors, last seen |
+| `tracks` | every 1 s | picture clock `at_ms`, objects with position, class, contributing sensors, last seen; sensor states |
 | `alarm` | opened / updated / closed / acknowledged | full alarm record (a closed one carries its close reason) |
-| `sensor` | health changes | sensor id, state (`ok` / `booting` / `silent`), since (when it entered that state) |
 
 - `tracks` is a 1 Hz batch, not one event per raw detection (~50/s, with duplicates and corrections).
 - All `alarm` events have one publisher, the 1 Hz ticker, which reads each changed alarm back from the database
@@ -110,6 +109,9 @@ The build produces plain files; the screen itself runs only in the browser.
 
 - **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live objects; alarmed objects highlighted. Vector
   layers only, no tile basemap: the site is offline.
+- **Sensor block:** at the top of the alarm panel, one row per sensor that is booting or silent: id, state, since
+  when as site time and duration. No acknowledgement: the row goes when the sensor is `ok`. Always the live state;
+  the connection banner replaces it while the banner shows.
 - **Alarm list:** unacknowledged first, then oldest first, open and closed mixed; what, zone, since when, where,
   which sensors saw it; ack button. A closed alarm shows its reason and time and can still be acknowledged. Once
   closed and acknowledged it sinks below the others and leaves 15 minutes of picture clock after it closed.
@@ -131,8 +133,8 @@ Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot`
 repeats the read, so a dropped connection never leaves a stale map. A read that fails retries until it
 loads (5xx or network; backoff up to 30 s), because nothing else would read it again while the stream stays up. A backend that loses the *sensor* feed keeps
 the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner. A sensor that stops sending is a separate case: a
-banner names the sensor, its state (silent or booting) and since when, and needs no acknowledgement. If every
-trusted sensor stops, the picture clock stops and the stale banner covers it.
+block at the top of the alarm panel names the sensor, its state (silent or booting) and since when, and needs no
+acknowledgement. If every trusted sensor stops, the picture clock stops and the stale banner covers it.
 
 **Known gap.** An event that arrives while the read is in flight is applied, then overwritten by the older
 response. `tracks` corrects itself within a second. A one-off alarm event (closed, acknowledged) stays stale

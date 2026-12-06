@@ -231,3 +231,63 @@ def test_a_connection_that_sends_nothing_interrupts_nothing(guarded: LiveState) 
     guarded.stream_connected()
     guarded.stream_disconnected()
     assert guarded.pending_alarm_changes() == []
+
+
+def at_ms_of_save(live: LiveState, at_ms: int) -> int | None:
+    """The time of the saved picture at or before `at_ms`."""
+    picture = live.saved_at(at_ms)
+    return None if picture is None else picture.at_ms
+
+
+def test_a_new_live_state_has_no_saved_picture(live: LiveState) -> None:
+    assert live.oldest_at_ms is None and live.saved_at(T0) is None
+
+
+def test_each_step_saves_its_picture(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    first = live.picture
+    live.ingest(detection("n-1", ts=T0 + 400))  # same second: no step, no save
+    next_step(live)
+    assert live.saved_at(T0) is first and live.saved_at(T0 + 1000) is live.picture
+    assert live.oldest_at_ms == T0
+
+
+def test_a_time_between_two_saves_returns_the_earlier_one(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(status(ts=T0 + 5000))  # a clock jump runs one step: saves at 0 s and 5 s only
+    asked = (-1, 0, 4999, 5000, 60_000)
+    assert [at_ms_of_save(live, T0 + ms) for ms in asked] == [None, T0, T0, T0 + 5000, T0 + 5000]
+
+
+def test_only_the_last_pictures_kept_are_saved() -> None:
+    live = live_state(pictures_kept=3)
+    live.ingest(status(ts=T0))
+    for _ in range(4):
+        next_step(live)  # saves at 0, 1, 2, 3 and 4 s
+    assert live.oldest_at_ms == T0 + 2000 and live.saved_at(T0 + 1999) is None
+
+
+def test_a_feed_reconnect_keeps_the_saved_pictures(live: LiveState) -> None:
+    live.ingest(detection("n-1", ts=T0))
+    next_step(live)
+    before = live.picture  # at 1 s, one object
+    live.stream_disconnected()
+    live.stream_connected()
+    live.ingest(status(ts=T0 + 30_000))  # the first line resets the live picture, then steps at 30 s
+    assert live.picture == Picture(T0 + 30_000, ())
+    assert live.saved_at(T0 + 15_000) is before and before.at_ms == T0 + 1000  # in the gap: the last one before it
+    assert live.oldest_at_ms == T0 and live.saved_at(T0 + 30_000) is live.picture
+
+
+@pytest.mark.parametrize("first_ts", [T0 + 1300, T0 + 900])  # the second saved last, and the one before it
+def test_a_reconnect_into_a_second_already_saved_adds_no_save(live: LiveState, first_ts: int) -> None:
+    live.ingest(detection("n-1", ts=T0))
+    next_step(live)
+    before = live.picture  # at 1 s, one object
+    live.stream_disconnected()
+    live.stream_connected()
+    live.ingest(status(ts=first_ts))
+    assert live.picture == Picture(first_ts - first_ts % 1000, ())  # the live picture starts over
+    assert live.saved_at(T0 + 1000) is before  # the save does not
+    live.ingest(status(ts=T0 + 2000))
+    assert live.saved_at(T0 + 2000) is live.picture  # saving goes on with the next new second

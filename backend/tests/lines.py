@@ -79,6 +79,7 @@ def live_state(**overrides: object) -> LiveState:
         zones=(),
         alarm_open_checks=3,
         alarm_close_checks=5,
+        pictures_kept=900,
     )
     return LiveState(**(defaults | overrides))
 

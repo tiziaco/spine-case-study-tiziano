@@ -1,7 +1,7 @@
 """The whole recording through LiveState, synchronously, in arrival order. Runs in under a second."""
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pytest
@@ -31,6 +31,7 @@ class Replayed:
     zones: list[Zone]
     centre: tuple[float, float]
     pictures: dict[int, Picture]  # one per step, by seconds into the replay
+    copies: dict[int, dict]  # a plain-value copy of each, taken at the step that built it: catches a rewrite
     rf2_lines: int  # lines from rf-2...
     rf2_moves: int  # ...and how many of them moved the picture clock
     raised: dict[str, int]  # alarm id -> the second of the step that first queued it
@@ -42,6 +43,7 @@ def replayed(data_dir: Path) -> Replayed:
     centre = site_service.centre(site_service.site_out(data_dir, zones))
     live = live_state(site_centre=centre, zones=zones)
     pictures: dict[int, Picture] = {}
+    copies: dict[int, dict] = {}
     raised: dict[str, int] = {}
     kept, rf2_lines, rf2_moves = live.picture, 0, 0
     for raw in (data_dir / "replay.txt").read_text().splitlines():
@@ -56,9 +58,10 @@ def replayed(data_dir: Path) -> Replayed:
             assert kept.at_ms is not None
             second = (kept.at_ms - T0) // 1000
             pictures[second] = kept
+            copies[second] = asdict(kept)
             for change in live.pending_alarm_changes():  # nothing is dropped here: every alarm ever raised
                 raised.setdefault(change.alarm_id, second)
-    return Replayed(live, zones, centre, pictures, rf2_lines, rf2_moves, raised)
+    return Replayed(live, zones, centre, pictures, copies, rf2_lines, rf2_moves, raised)
 
 
 def inside(replayed: Replayed, zone_id: str, cls: str, second: int) -> list[str]:
@@ -166,3 +169,30 @@ def test_a_drone_with_no_rf_lists_towers_only(replayed: Replayed) -> None:
     by_opened = {(a.opened_at_ms - T0) // 1000: a.sensors for a in alarms(replayed)}
     assert by_opened[676] == by_opened[810] == ("tower-e", "tower-n", "tower-w")
     assert {"rf-1", "rf-2"} <= set(by_opened[950])
+
+
+def test_the_last_900_pictures_are_saved_one_per_second(replayed: Replayed) -> None:
+    live = replayed.live
+    newest = live.picture.at_ms
+    assert newest is not None and live.saved_at(newest) is live.picture
+    assert live.oldest_at_ms == newest - 899_000  # 900 saves, 1 s apart
+
+
+def test_a_saved_picture_equals_the_picture_built_at_its_second(replayed: Replayed) -> None:
+    live = replayed.live
+    kept = 0
+    for second, copy in replayed.copies.items():
+        saved = live.saved_at(T0 + second * 1000)
+        if T0 + second * 1000 < live.oldest_at_ms:
+            assert saved is None  # older than the 900 kept
+        else:
+            assert saved is not None and asdict(saved) == copy
+            kept += 1
+    assert kept == 900
+
+
+@pytest.mark.parametrize("second", range(899, 908))  # tower-s delivers late here (data-notes)
+def test_late_lines_never_change_a_saved_picture(replayed: Replayed, second: int) -> None:
+    saved = replayed.live.saved_at(T0 + second * 1000)
+    assert saved is not None and saved.at_ms == T0 + second * 1000
+    assert asdict(saved) == replayed.copies[second]

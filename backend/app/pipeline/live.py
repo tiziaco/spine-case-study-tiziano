@@ -14,14 +14,20 @@ second. Between steps, `picture` is the last one built: what the map shows and w
 
 Each step also runs the alarm rules. Their changes wait in a pending store, the latest one per alarm, until the
 ticker (runtime/ticker.py) has committed them and drops them.
+
+Each step ends by saving its picture. The last `pictures_kept` are kept, one per second, and a save is never
+rewritten: the picture at T is what the system knew at T. A feed reconnect keeps them; a new LiveState (a process
+restart) starts with none.
 """
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.pipeline.alarms import AlarmChange, AlarmRules
 from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
 from app.pipeline.correlate import Correlator, LiveObject
+from app.pipeline.health import SensorHealth
 from app.pipeline.parse import parse_line
 from app.pipeline.tracks import TrackStore
 from app.pipeline.zones import Zone
@@ -36,6 +42,7 @@ MAX_AHEAD_MS = 60_000
 class Picture:
     at_ms: EpochMs | None  # the whole second of the picture clock it was built on; None before the first step
     objects: tuple[LiveObject, ...]  # in creation order
+    sensors: tuple[SensorHealth, ...] = ()  # empty until sensor states are built
 
 
 class LiveState:
@@ -52,6 +59,7 @@ class LiveState:
         zones: Sequence[Zone],
         alarm_open_checks: int,
         alarm_close_checks: int,
+        pictures_kept: int,
     ) -> None:
         self.counters = Counters()  # cumulative: survive stream reconnects
         self.connected = False  # the sensor feed, as last reported by the ingest task
@@ -75,6 +83,19 @@ class LiveState:
         self._pending: dict[str, AlarmChange] = {}
         self.picture = Picture(None, ())  # replaced whole by each step, never changed in place
         self._reset_pending = False
+        self._saved: deque[Picture] = deque(maxlen=pictures_kept)  # in time order, by construction
+
+    def saved_at(self, at_ms: EpochMs) -> Picture | None:
+        """The saved picture at or before `at_ms`: what the system knew then. None when there is none."""
+        for picture in reversed(self._saved):  # newest first: at most `pictures_kept`
+            if picture.at_ms is not None and picture.at_ms <= at_ms:
+                return picture
+        return None
+
+    @property
+    def oldest_at_ms(self) -> EpochMs | None:
+        """The oldest saved picture's time: the left end of the timeline. None when none is saved."""
+        return self._saved[0].at_ms if self._saved else None
 
     def pending_alarm_changes(self) -> list[AlarmChange]:
         """A copy, in the order the alarms were first queued."""
@@ -167,7 +188,11 @@ class LiveState:
         self._tracks.expire(at_ms)
         self.picture = Picture(at_ms, self._correlator.objects(self._tracks.tracks(), at_ms))
         self._queue(self._alarms.step(self.picture.objects, at_ms))
-        # Still to come, in order: the sensor check, the picture save.
+        # Still to come: the sensor check, before the save.
+        # Last: save the picture, once per second of picture clock. A step for a second already saved (the first
+        # line after a reconnect can land in one) saves nothing: the first save for a second is final.
+        if not self._saved or at_ms > self._saved[-1].at_ms:
+            self._saved.append(self.picture)
 
     def _queue(self, changes: list[AlarmChange]) -> None:
         for change in changes:

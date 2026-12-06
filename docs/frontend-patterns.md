@@ -12,15 +12,18 @@ react-leaflet, sonner (toasts).
 ```
 frontend/
   next.config.ts               # output: "export"; in dev, rewrite /api → FastAPI
+  public/                      # copied as-is to out/: favicon.ico
   src/
     app/                       # Next.js route files only, no components declared here
       layout.tsx               # html shell, global CSS, <Providers>
       page.tsx                 # the only route: renders <OperatorScreenLoader />
     components/
-      providers.tsx            # "use client": QueryProvider + Toaster
-      operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
-      operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
-      operator-screen.tsx      # the one screen: map | alarm panel, timeline bar, connection banner
+      providers.tsx            # "use client": QueryProvider + Toaster (app-wide, so not in a feature folder)
+      screen/
+        operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
+        operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
+        operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection banner
+        operator-screen.test.tsx
       ui/                      # shadcn primitives (Base UI variant)
       map/                     # site-map.tsx, zone-layer.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
@@ -71,11 +74,13 @@ import type { NextConfig } from "next"
 const isDev = process.env.NODE_ENV === "development"
 
 const config: NextConfig = {
-  // Rewrites are not supported with output: "export", and `next dev` errors on them too.
-  // So: export in the build, rewrite in development.
-  output: isDev ? undefined : "export",
-  rewrites: async () =>
-    isDev ? [{ source: "/api/:path*", destination: "http://localhost:8000/api/:path*" }] : [],
+  turbopack: { rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } } },  // Tailwind v4
+  // Rewrites are not supported with output: "export", and `next dev` errors on an export.
+  // So: export in the build, rewrite in development. (A `rewrites` key in the build, even
+  // returning [], triggers the export warning, so it is only set in development.)
+  ...(isDev
+    ? { rewrites: async () => [{ source: "/api/:path*", destination: "http://localhost:8000/api/:path*" }] }
+    : { output: "export" }),
 }
 
 export default config
@@ -90,8 +95,12 @@ export default config
   the same build runs on any host.
 - **No external URLs at runtime.** The site is offline: no CDN fonts, scripts or icons. Use system fonts or
   `next/font/local`.
-- **Not verified yet:** the SSE stream through the dev rewrite. If it buffers, call the backend directly in
-  development and allow `localhost:3000` with CORS there. Production has no proxy, so it is not affected.
+- **SSE through the dev rewrite.** Checked with `curl`: the rewrite holds the response headers until the first
+  body byte, then streams. `EventSource` only opens on the headers, so the backend sends a `: connected` comment
+  as soon as a client subscribes. Event-by-event latency through the rewrite is checked once the ticker
+  publishes. Production has no proxy, so it is not affected.
+- **No `next/font/google`.** It downloads the font at build time, so an offline build would fail. The shadcn CLI
+  adds Geist this way on `init`; it was replaced with a system font stack in `globals.css`.
 
 ### The screen runs in the browser only
 
@@ -101,7 +110,7 @@ client-side behind one boundary:
 
 ```tsx
 // app/page.tsx
-import { OperatorScreenLoader } from "@/components/operator-screen-loader"
+import { OperatorScreenLoader } from "@/components/screen/operator-screen-loader"
 
 export default function Page() {
   return <OperatorScreenLoader />
@@ -109,7 +118,7 @@ export default function Page() {
 ```
 
 ```tsx
-// components/operator-screen-loader.tsx
+// components/screen/operator-screen-loader.tsx
 "use client"
 
 import dynamic from "next/dynamic"
@@ -126,7 +135,7 @@ export function OperatorScreenLoader() {
 }
 ```
 
-- `"use client"` goes in exactly two files, `components/providers.tsx` and `components/operator-screen-loader.tsx`.
+- `"use client"` goes in exactly two files, `components/providers.tsx` and `components/screen/operator-screen-loader.tsx`.
   Everything they import is client code already. (shadcn primitives ship with the directive; leave it.)
 - The skeleton has its own file so it is in the page's first bundle. Declared inside `operator-screen.tsx`, it
   would load with the screen it is meant to stand in for.
@@ -328,7 +337,7 @@ export function useEventStream() {
   (`Date.now() - pictureAdvancedAt`), the picture is stale, whatever `status` says. A stream that stops
   delivering events trips the same check.
 - **Known gap:** an event that arrives while the re-read is in flight is applied and then overwritten by the
-  older response. See `DECISIONS.md` §3.
+  older response. See "Connection flow" in `architecture.md`.
 
 ### Connection banner
 
@@ -339,7 +348,7 @@ banner over the map (`reconnecting`, or stale for N s), never as a toast that di
 ## Live and review mode
 
 ```tsx
-// components/operator-screen.tsx
+// components/screen/operator-screen.tsx
 const [reviewAtMs, setReviewAtMs] = useState<number | null>(null)   // null = live
 const picture = usePicture(reviewAtMs)
 ```
@@ -467,7 +476,7 @@ export function saveOperator(name: string): void {
 ```
 
 ```tsx
-// components/operator-screen.tsx
+// components/screen/operator-screen.tsx
 const [operator, setOperator] = useState(getOperator)   // safe: the screen only runs in the browser
 ```
 
@@ -564,8 +573,10 @@ must close its `EventSource` in cleanup, or there are two streams.
 
 ## Testing
 
-Vitest + Testing Library in jsdom, set up as in the Next.js Vitest guide (`@vitejs/plugin-react`, plus
-`vite-tsconfig-paths` for the `@/` alias). Vitest runs the modules directly, without the Next build.
+Vitest + Testing Library in jsdom, set up as in the Next.js Vitest guide (`@vitejs/plugin-react`; the `@/` alias
+via Vite's own `resolve.tsconfigPaths`). Vitest runs the modules directly, without the Next build.
+`@babel/plugin-transform-runtime` is pinned to v7 in devDependencies: otherwise npm resolves an optional peer of
+`@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 
 - **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms`, `applyEvent` (on a real `QueryClient`),
   the time formatters, `toastForError` (one case per status and error code).

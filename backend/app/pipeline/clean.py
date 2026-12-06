@@ -52,6 +52,7 @@ class Counters:
     duplicates: int = 0  # #5 msg_id already seen
     superseded: int = 0  # #6 (sensor, track, ts) seen again: a lower or equal rev dropped, or replaced by a higher
     out_of_order: int = 0  # #9 older than the track's latest position, or than the track timeout: not applied
+    future_ts: int = 0  # ts more than MAX_AHEAD_MS ahead of the picture clock (pipeline/live.py): dropped
     expired: int = 0  # #13 tracks dropped after being silent too long
 
 

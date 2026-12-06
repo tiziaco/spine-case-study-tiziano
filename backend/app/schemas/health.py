@@ -17,6 +17,7 @@ class PipelineCountersOut(BaseModel):
     duplicates: int
     superseded: int
     out_of_order: int
+    future_ts: int
     expired: int
 
 

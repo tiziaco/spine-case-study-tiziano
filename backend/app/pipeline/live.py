@@ -16,6 +16,11 @@ from app.pipeline.tracks import TrackStore
 # How often silent tracks are swept, in picture time. `TrackStore.update` also checks on every detection.
 _EXPIRE_EVERY_MS = 1_000
 
+# A ts further ahead of the picture clock than this is a broken sensor clock, not a gap in the feed: a feed
+# silent for longer than the 10 s read timeout (runtime/ingest.py) reconnects, and that resets the clock. Normal
+# skew is ~2 s (rf-2, #2). Dropped and counted, so one bad ts can never carry the clock away.
+MAX_AHEAD_MS = 60_000
+
 
 @dataclass(frozen=True, slots=True)
 class LiveObject:
@@ -56,12 +61,12 @@ class LiveState:
             return
         if raw["type"] == "status":
             status = self._cleaner.status(raw)
-            if status is not None:
+            if status is not None and not self._too_far_ahead(status.ts):
                 self._advance(status.ts)  # heartbeats keep the clock moving, so silent tracks still expire
             return
 
         detection = self._cleaner.detection(raw)
-        if detection is None:
+        if detection is None or self._too_far_ahead(detection.ts):
             return
         now_ms = self._advance(detection.ts)
         if not self._cleaner.is_first_valid_copy(detection, now_ms):
@@ -89,6 +94,13 @@ class LiveState:
         self._expired_at_ms = 0
         self._cleaner.clear()
         self._tracks.clear()
+
+    def _too_far_ahead(self, ts: EpochMs) -> bool:
+        # The first message of a connection sets the clock unchecked: there is nothing to compare it with.
+        if self.now_ms is not None and ts - self.now_ms > MAX_AHEAD_MS:
+            self.counters.future_ts += 1
+            return True
+        return False
 
     def _advance(self, ts: EpochMs) -> EpochMs:
         if self.now_ms is None or ts > self.now_ms:

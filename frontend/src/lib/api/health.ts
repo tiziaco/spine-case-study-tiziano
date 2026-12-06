@@ -15,6 +15,7 @@ export type PipelineCounters = {
   duplicates: number
   superseded: number
   out_of_order: number
+  future_ts: number
   expired: number
 }
 

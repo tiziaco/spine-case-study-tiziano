@@ -45,6 +45,7 @@ Domain:
 - **Thresholds come from one recording.** Debounce and correlation settings are tuned on `data/replay.txt`.
   Another site, weather or traffic pattern may need different values.
 - **No independent ground truth.** The recording does not say which tracks are the same object or which intrusions really happened. The intrusion table in `docs/data-notes.md` §D is my own reading of the data, so tests built on it check the code against that reading.
+- **A sensor clock that is wrong from the start.** A `ts` more than 60 s ahead of the picture clock is dropped and counted (`future_ts`), so one broken sensor clock cannot carry the clock away. The first message of a connection sets the clock unchecked, so a broken clock in that message would still do it, until the next reconnect. The recording has neither case.
 - **Load beyond this site.** Tested at ~50 msg/s and with `--speed 10`. More sensors or a busier site is untested.
 
 Site and infrastructure:

@@ -98,3 +98,13 @@ def test_a_detection_older_than_the_timeout_does_not_revive_an_expired_track(liv
     live.ingest(detection("n-2", ts=T0 + 500))  # delivered very late
     assert live.objects() == []
     assert live.counters.out_of_order == 1
+
+
+@pytest.mark.parametrize("line", [status(ts=T0 + 61_000), detection("n-2", ts=T0 + 61_000)])
+def test_a_ts_far_ahead_of_the_clock_is_dropped(live: LiveState, line: str) -> None:
+    live.ingest(detection("n-1", ts=T0))
+    live.ingest(line)  # a broken sensor clock, not a gap: one bad ts must not move the clock
+    assert live.now_ms == T0 and len(live.objects()) == 1
+    assert live.counters.future_ts == 1
+    live.ingest(status(ts=T0 + 60_000))  # up to 60 s ahead is accepted
+    assert live.now_ms == T0 + 60_000

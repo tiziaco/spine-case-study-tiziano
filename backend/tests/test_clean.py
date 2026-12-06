@@ -111,7 +111,8 @@ def test_keeps_the_first_valid_copy_of_a_msg_id(live: LiveState) -> None:  # 5
 
 def test_a_duplicate_is_forgotten_after_the_key_ttl(live: LiveState) -> None:
     live.ingest(detection("n-1", ts=T0))
-    live.ingest(status(ts=T0 + 6 * 60_000))  # the picture clock moves past the 5-minute TTL
+    for minute in range(1, 7):  # the picture clock moves past the 5-minute TTL, in steps it accepts
+        live.ingest(status(ts=T0 + minute * 60_000))
     live.ingest(detection("n-1", ts=T0))
     assert live.counters.duplicates == 0  # passes dedup again...
     assert live.objects() == [] and live.counters.out_of_order == 1  # ...and the track store drops it as late

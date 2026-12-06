@@ -76,7 +76,7 @@ class AlarmRules:
             present.add(obj.id)
             watching = [z for z in self._zones if obj.object_class in z.alarm_classes]
             if not obj.fresh or not watching:
-                continue  # a held position is no check: it neither counts nor cancels
+                continue  # a held position is no check: it breaks a run toward opening, and pauses a count outside
             inside = {z.id for z in zones_at(watching, obj.lat, obj.lon)}
             for zone in watching:
                 key = (obj.id, zone.id)

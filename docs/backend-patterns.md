@@ -134,7 +134,7 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
   database outage cannot grow the queue.
 - **Only the ingest task changes the picture**, through synchronous methods (`live.ingest(line)`). Handlers only
   read. The ticker reads too, with one exception: it removes alarm changes from the pending list once they are
-  committed (also a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
+  committed, or rejected for good, which it also counts (a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
   message: no locks.
 - Never `await` in the middle of a mutation, and never do blocking work on the loop (prepared shapely
   geometries keep zone checks in microseconds).

@@ -137,7 +137,10 @@ trusted sensor stops, the picture clock stops and the stale banner covers it.
 **Known gap.** An event that arrives while the read is in flight is applied, then overwritten by the older
 response. `tracks` corrects itself within a second. A one-off alarm event (closed, acknowledged) stays stale
 until that alarm changes again or the page reconnects. The window is one request on the site LAN. Closing it
-needs a version on each alarm so the client keeps the newer record. Not built.
+needs a version on each alarm so the client keeps the newer record. Not built. The ack response has a smaller
+gap of its own: it and an `alarm` event can arrive in either order. The client never drops an ack it has (acks
+are never removed, so a copy without one is older); anything else stale, such as a response read before the alarm
+closed, lasts until the ticker's next event, which follows every ack.
 
 ## Repository layout
 

@@ -63,11 +63,13 @@ export function useAcknowledgeAlarm() {
   })
 }
 
-// Pure, shared with the SSE handler, unit-tested.
+// Pure, shared with the SSE handler, unit-tested. The ack response and `alarm` events can arrive out of order.
+// An ack is never removed (the first one wins), so a copy without one is older: keep the ack we have. Anything
+// else stale is put right by the ticker's next event (see "Known gap" in architecture.md).
 export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | undefined {
   if (!list) return list // not loaded yet: the first fetch brings it
   const i = list.findIndex((a) => a.id === alarm.id)
-  return i === -1 ? [...list, alarm] : list.with(i, alarm)
+  return i === -1 ? [...list, alarm] : list.with(i, { ...alarm, ack: alarm.ack ?? list[i].ack })
 }
 
 // Three groups, each oldest first: unacknowledged (open or closed), acknowledged and open, closed and acknowledged.

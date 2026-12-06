@@ -205,11 +205,11 @@ export function useAcknowledgeAlarm() {
   })
 }
 
-// Pure, shared with the SSE handler, unit-tested.
+// Pure, shared with the SSE handler, unit-tested. A copy without an ack is older than one with it: keep the ack.
 export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | undefined {
   if (!list) return list   // not loaded yet: the initial fetch will include it
   const i = list.findIndex((a) => a.id === alarm.id)
-  return i === -1 ? [...list, alarm] : list.with(i, alarm)
+  return i === -1 ? [...list, alarm] : list.with(i, { ...alarm, ack: alarm.ack ?? list[i].ack })
 }
 
 // Three groups, each oldest first: unacknowledged (open or closed), acknowledged and open, closed and acknowledged.

@@ -30,6 +30,11 @@ describe("upsertAlarm", () => {
     expect(upsertAlarm([a], closed)).toEqual([closed])
     expect(upsertAlarm([a], alarm({ id: "b" }))?.map((x) => x.id)).toEqual(["a", "b"])
   })
+  it("keeps the ack when an older copy without it arrives late", () => {
+    const acked = alarm({ id: "a", ack })
+    const olderButClosed = alarm({ id: "a", closed_at_ms: 2000, close_reason: "left" })
+    expect(upsertAlarm([acked], olderButClosed)).toEqual([{ ...olderButClosed, ack }])
+  })
   it("leaves an unloaded list alone: the first fetch brings the alarm", () => {
     expect(upsertAlarm(undefined, alarm({ id: "a" }))).toBeUndefined()
   })

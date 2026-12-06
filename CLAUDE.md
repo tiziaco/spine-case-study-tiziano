@@ -55,7 +55,7 @@ Data flow: `replay_server /stream` → `runtime/ingest.py` → `LiveState.ingest
 Invariants that span several files and are easy to break:
 
 - **`pipeline/` is pure**: no I/O, DB, asyncio or app imports (stdlib, shapely, pyproj only). It never raises on bad data; it counts, repairs or skips. This is what makes it testable by feeding `data/replay.txt` lines directly.
-- **No locks, by construction**: only the ingest task mutates `LiveState`, via synchronous methods. Never `await` mid-mutation or block the loop.
+- **No locks, by construction**: only the ingest task mutates `LiveState`, via synchronous methods. The one exception: the ticker drops committed or rejected alarm changes from the pending list (and counts the rejected ones), also synchronously. Never `await` mid-mutation or block the loop.
 - **Time**: domain time is sensor `ts` as integer epoch ms. "Now" is `live.now_ms` (picture clock), never `datetime.now()` / `Date.now()`, so `--speed 10` and tests stay correct. Wall clock is used only for `acked_at` (audit), stored alongside `acked_at_ms`.
 - **The ticker is the only publisher of `alarm` SSE events**, and only after commit, reading the row back from the DB (pipeline state knows nothing about acks). The ack route adds the id to `app.state.changed_alarms` via a background task after its commit; it does not publish.
 - **Ack is idempotent** via `INSERT … ON CONFLICT DO NOTHING`; first ack wins; closed alarms can still be acked.

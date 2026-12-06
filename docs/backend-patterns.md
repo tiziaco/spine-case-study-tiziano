@@ -48,10 +48,23 @@ backend/
   Everything may import `exceptions` and `config`.
 - **`pipeline/` imports nothing from the app** except its own modules (stdlib, shapely, pyproj only). It is
   plain classes and functions: state in, state and results out. That is what makes it testable from `replay.txt`.
+- **`pipeline/` never reads files.** Services read static config at startup and pass it in (below).
 - A service's repository is private to it. `picture` calls `alarm_service`, never `alarm_repository`.
 - Routes import from the service package root: `from app.services.alarms import alarm_service, AlarmNotFoundError`.
 - Services call each other in one direction only: `picture` → `alarms`, never back.
 - `models/` stays shared: one place that imports every table for `create_all`.
+
+### Where logic goes
+
+Anything computed from the sensor stream or the static site, in memory and synchronously, goes in `pipeline/`,
+including its setup: zone buffers are built in `pipeline/zones.py`, next to the point-in-zone check, so both use
+the same CRS and the same shapes. Anything that reads or writes the DB, or answers a request with more than a
+stored value, goes in a service; its queries go in that service's `repository.py`. Files are read by services at
+startup and passed into the pipeline already parsed. `runtime/` connects the two.
+
+The pipeline's own types stay with the code that builds and uses them, and the layers above import them:
+`site_service` takes `Zone` from `pipeline/zones.py`, and the ticker hands `AlarmChange` from `pipeline/alarms.py`
+to `alarm_service`. `schemas/` holds API shapes and `models/` holds tables; neither is a home for domain types.
 
 ## Configuration (`config.py`)
 

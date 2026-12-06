@@ -1,0 +1,98 @@
+"""LiveState: the in-memory picture, and the one place the pipeline stages are wired together.
+
+Only the ingest task changes it, through synchronous methods: a method never yields to the event loop, so
+readers (the ticker, HTTP handlers) never see a half-applied message, and no locks are needed.
+
+"Now" is the picture clock, `now_ms`: the latest sensor time processed. Never the wall clock, so a sped-up
+replay and the tests behave the same as a live feed.
+"""
+
+from dataclasses import dataclass
+
+from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
+from app.pipeline.parse import parse_line
+from app.pipeline.tracks import TrackStore
+
+# How often silent tracks are swept, in picture time. `TrackStore.update` also checks on every detection.
+_EXPIRE_EVERY_MS = 1_000
+
+
+@dataclass(frozen=True, slots=True)
+class LiveObject:
+    """One object in the picture. For now each sensor track is an object; correlating the tracks that see the
+    same physical object will replace how these are built, not their shape."""
+
+    id: str
+    object_class: str
+    lat: float
+    lon: float
+    sensors: tuple[str, ...]  # contributing sensors
+    last_seen_ms: EpochMs
+
+
+class LiveState:
+    def __init__(self, site_centre: LatLon, track_timeout_ms: EpochMs) -> None:
+        self.counters = Counters()  # cumulative: survive stream reconnects
+        self.connected = False  # the sensor feed, as last reported by the ingest task
+        self.connections = 0
+        self.now_ms: EpochMs | None = None  # picture clock; None until the first message
+        self._cleaner = Cleaner(site_centre, self.counters)
+        self._tracks = TrackStore(track_timeout_ms, self.counters)
+        self._expired_at_ms: EpochMs = 0
+
+    # Mutations: the ingest task only.
+
+    def ingest(self, line: str) -> None:
+        """Process one feed line. Never raises on bad data: counts, repairs or skips."""
+        if not line.strip():
+            return
+        self.counters.lines += 1
+        raw = parse_line(line)
+        if raw is None:
+            self.counters.unparseable += 1
+            return
+        if raw["type"] == "status":
+            status = self._cleaner.status(raw)
+            if status is not None:
+                self._advance(status.ts)  # heartbeats keep the clock moving, so silent tracks still expire
+            return
+
+        detection = self._cleaner.detection(raw)
+        if detection is None:
+            return
+        now_ms = self._advance(detection.ts)
+        if not self._cleaner.is_first_valid_copy(detection, now_ms):
+            return
+        if not self._cleaner.is_latest_revision(detection, now_ms):
+            return
+        self._tracks.update(detection)
+
+    def stream_connected(self) -> None:
+        """A new connection starts a fresh picture. What was sent while away is gone (the feed is live), the
+        tracks it would have updated are stale, and the source may have restarted on another clock: a
+        restarted replay server starts its recording over, and every message would look late or duplicate."""
+        self.connected = True
+        self.connections += 1
+        self.now_ms = None
+        self._expired_at_ms = 0
+        self._cleaner.clear()
+        self._tracks.clear()
+
+    def stream_disconnected(self) -> None:
+        self.connected = False
+
+    def _advance(self, ts: EpochMs) -> EpochMs:
+        if self.now_ms is None or ts > self.now_ms:
+            self.now_ms = ts
+        if self.now_ms - self._expired_at_ms >= _EXPIRE_EVERY_MS:
+            self._tracks.expire(self.now_ms)
+            self._expired_at_ms = self.now_ms
+        return self.now_ms
+
+    # Reads: anyone.
+
+    def objects(self) -> list[LiveObject]:
+        return sorted(
+            (LiveObject(t.id, t.object_class, t.lat, t.lon, (t.sensor,), t.ts) for t in self._tracks.tracks()),
+            key=lambda o: o.id,
+        )

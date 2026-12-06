@@ -1,0 +1,218 @@
+"""Stages 3–5: validate and repair one message, then drop re-deliveries and superseded revisions.
+
+Row-level rules from data-notes §A, in the order they must run:
+
+- #2 `ts` in float seconds (rf-2 after its reboot) → integer ms.
+- #3 no valid position → dropped. Runs before dedup, so a broken first copy never hides a valid second one.
+- #4 `lat`/`lon` swapped → swapped back when that puts the point on site (repair, don't drop).
+- #5 duplicate `msg_id` → keep the first *valid* copy.
+- #6 higher `rev` for the same (sensor, track, ts) supersedes the lower one.
+
+Every rule counts what it did in `Counters`. Nothing here raises on bad data.
+"""
+
+import math
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import TypeGuard
+
+type EpochMs = int
+type LatLon = tuple[float, float]
+
+OBJECT_CLASSES = frozenset({"drone", "person", "vehicle", "bird", "unknown"})
+
+# Epoch ms passed 1e11 in 1973; epoch seconds will not reach it for another ~3,000 years.
+_SECONDS_BELOW = 1e11
+
+# A position further than this from the site centre is not on site. Sensors see up to ~1.2 km from towers
+# that stand within ~1 km of the centre; a swapped frame lands ~4,000 km away (#4). Any value in between works.
+SITE_RADIUS_M = 10_000
+
+_EARTH_RADIUS_M = 6_371_000
+
+# How long dedup and revision keys are kept, in picture time. Re-deliveries arrive a median 2.7 s after the
+# first copy (#5). A copy arriving later than this is applied again, and the track store ignores it as late.
+KEY_TTL_MS = 5 * 60_000
+
+
+@dataclass(slots=True)
+class Counters:
+    """Data-quality counters. Cumulative for the process; served by /api/health."""
+
+    lines: int = 0  # non-blank lines received
+    unparseable: int = 0  # #1 not a JSON object with a known type
+    statuses: int = 0  # valid heartbeats (only used for the clock, for now)
+    detections: int = 0  # detections that parsed, before validation
+    invalid: int = 0  # #3 dropped: missing or malformed field (no position, bad ts, unknown class)
+    off_site: int = 0  # dropped: position not on site, either way round
+    ts_seconds: int = 0  # #2 ts converted from seconds to ms (detections and heartbeats)
+    swapped: int = 0  # #4 lat/lon swapped back
+    duplicates: int = 0  # #5 msg_id already seen
+    superseded: int = 0  # #6 a lower rev lost to a higher one for the same (sensor, track, ts)
+    out_of_order: int = 0  # #9 older than the track's latest position: not applied to the live picture
+    expired: int = 0  # #13 tracks dropped after being silent too long
+
+
+@dataclass(frozen=True, slots=True)
+class Detection:
+    sensor: str
+    msg_id: str
+    track_id: str
+    ts: EpochMs
+    lat: float
+    lon: float
+    object_class: str
+    rev: int
+
+
+@dataclass(frozen=True, slots=True)
+class Status:
+    sensor: str
+    ts: EpochMs
+    state: str
+
+
+def normalise_ts(value: object) -> tuple[EpochMs, bool] | None:
+    """(ts in integer ms, whether it was converted from seconds), or None if it is not a usable time (#2)."""
+    if not _is_number(value) or value <= 0:
+        return None
+    if value < _SECONDS_BELOW:
+        return round(value * 1000), True
+    return round(value), False
+
+
+def distance_m(a: LatLon, b: LatLon) -> float:
+    """Approximate ground distance (equirectangular). Fine for "is this on site", not for geometry."""
+    (lat1, lon1), (lat2, lon2) = a, b
+    x = math.radians(lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2))
+    y = math.radians(lat2 - lat1)
+    return _EARTH_RADIUS_M * math.hypot(x, y)
+
+
+class Cleaner:
+    """Owns the dedup and revision keys. Counts into the `Counters` it is given."""
+
+    def __init__(self, site_centre: LatLon, counters: Counters) -> None:
+        self._centre = site_centre
+        self._counters = counters
+        self._msg_ids = _RecentKeys[str, None]()
+        self._revisions = _RecentKeys[tuple[str, str, EpochMs], int]()  # (sensor, track, ts) → highest rev
+
+    def clear(self) -> None:
+        self._msg_ids.clear()
+        self._revisions.clear()
+
+    # Stage 3: validate, normalise, repair.
+
+    def detection(self, raw: dict) -> Detection | None:
+        self._counters.detections += 1
+        sensor, msg_id, track_id = raw.get("sensor"), raw.get("msg_id"), raw.get("track_id")
+        object_class, rev = raw.get("class"), raw.get("rev", 0)  # RF detections carry no rev
+        ts = self._ts(raw.get("ts"))
+        if not (
+            _is_text(sensor)
+            and _is_text(msg_id)
+            and _is_text(track_id)
+            and _is_text(object_class)
+            and object_class in OBJECT_CLASSES
+            and isinstance(rev, int)
+            and not isinstance(rev, bool)
+            and ts is not None
+        ):
+            self._counters.invalid += 1
+            return None
+        position = self._position(raw.get("lat"), raw.get("lon"))
+        if position is None:
+            return None
+        lat, lon = position
+        return Detection(sensor, msg_id, track_id, ts, lat, lon, object_class, rev)
+
+    def status(self, raw: dict) -> Status | None:
+        sensor, state, ts = raw.get("sensor"), raw.get("state"), self._ts(raw.get("ts"))
+        if not (_is_text(sensor) and _is_text(state) and ts is not None):
+            self._counters.invalid += 1
+            return None
+        self._counters.statuses += 1
+        return Status(sensor, ts, state)
+
+    def _ts(self, value: object) -> EpochMs | None:
+        result = normalise_ts(value)
+        if result is None:
+            return None
+        ts, converted = result
+        self._counters.ts_seconds += converted
+        return ts
+
+    def _position(self, lat: object, lon: object) -> LatLon | None:
+        if not (_is_number(lat) and _is_number(lon) and abs(lat) <= 90 and abs(lon) <= 180):
+            self._counters.invalid += 1  # #3: missing or NaN
+            return None
+        if distance_m(self._centre, (lat, lon)) <= SITE_RADIUS_M:
+            return float(lat), float(lon)
+        if abs(lon) <= 90 and distance_m(self._centre, (lon, lat)) <= SITE_RADIUS_M:
+            self._counters.swapped += 1  # #4
+            return float(lon), float(lat)
+        self._counters.off_site += 1
+        return None
+
+    # Stages 4 and 5: drop what the picture already has. `now_ms` is the picture clock, for the key TTL.
+
+    def is_first_valid_copy(self, d: Detection, now_ms: EpochMs) -> bool:
+        """#5. Only valid detections get here, so the copy kept is the first *valid* one."""
+        if self._msg_ids.contains(d.msg_id, now_ms):
+            self._counters.duplicates += 1
+            return False
+        self._msg_ids.put(d.msg_id, None, now_ms)
+        return True
+
+    def is_latest_revision(self, d: Detection, now_ms: EpochMs) -> bool:
+        """#6. A higher rev is applied (the track store replaces the position if it is still the latest);
+        a lower or equal one arriving after it is dropped. Either way one revision lost: count it once."""
+        key = (d.sensor, d.track_id, d.ts)
+        previous = self._revisions.get(key, now_ms)
+        if previous is not None:
+            self._counters.superseded += 1
+            if d.rev <= previous:
+                return False
+        self._revisions.put(key, d.rev, now_ms)
+        return True
+
+
+class _RecentKeys[K, V]:
+    """A dict that forgets keys KEY_TTL_MS of picture time after they were first put. Keeps memory bounded.
+
+    Keys are inserted as the picture clock moves forward, so the oldest is always first: expiring is a pop
+    from the front, not a scan.
+    """
+
+    def __init__(self) -> None:
+        self._items: OrderedDict[K, tuple[EpochMs, V]] = OrderedDict()  # key → (first put at, value)
+
+    def get(self, key: K, now_ms: EpochMs) -> V | None:
+        self._expire(now_ms)
+        item = self._items.get(key)
+        return None if item is None else item[1]
+
+    def contains(self, key: K, now_ms: EpochMs) -> bool:
+        self._expire(now_ms)
+        return key in self._items
+
+    def put(self, key: K, value: V, now_ms: EpochMs) -> None:
+        previous = self._items.get(key)
+        self._items[key] = (previous[0] if previous else now_ms, value)  # an update keeps its place in line
+
+    def clear(self) -> None:
+        self._items.clear()
+
+    def _expire(self, now_ms: EpochMs) -> None:
+        cutoff = now_ms - KEY_TTL_MS
+        while self._items and next(iter(self._items.values()))[0] < cutoff:
+            self._items.popitem(last=False)
+
+
+def _is_text(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and value != ""
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from shapely.geometry import mapping
 
+from app.pipeline.clean import LatLon
 from app.pipeline.zones import Zone, build_zones
 from app.schemas.site import PolygonGeometry, SensorOut, SiteOut, ZoneOut
 
@@ -26,6 +27,14 @@ class SiteService:
             timezone=config["site"]["timezone"],
             zones=[_zone_out(zone) for zone in zones],
             sensors=[SensorOut.model_validate(sensor) for sensor in config["sensors"]],  # extra fields ignored
+        )
+
+    @staticmethod
+    def centre(site: SiteOut) -> LatLon:
+        """The mean sensor position: what the cleaner measures "on site" from. Not a geometric centre."""
+        return (
+            sum(s.lat for s in site.sensors) / len(site.sensors),
+            sum(s.lon for s in site.sensors) / len(site.sensors),
         )
 
 

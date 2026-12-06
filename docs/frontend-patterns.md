@@ -408,8 +408,9 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
 ### Connection banner
 
 For an operator, a frozen map that looks live is the worst failure. Live-data problems are shown as a persistent
-banner over the map (`reconnecting`, stale for N s, or the site read failing before the stream is tried), never
-as a toast that disappears. Live queries use `meta: { silentError: true }` so the central handler doesn't also
+banner over the map (`reconnecting`, stale for N s, or the site read retrying before the stream is tried), never
+as a toast that disappears. A site read that failed for good (a 4xx, not retried) gets no banner: it would promise a
+map that never comes, and the map area says it could not be loaded. Live queries use `meta: { silentError: true }` so the central handler doesn't also
 toast them.
 
 The header's connection pill says whether the screen is connected: *Connecting…*, *Connected* or *Server

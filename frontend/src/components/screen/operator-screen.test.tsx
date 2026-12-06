@@ -358,9 +358,11 @@ describe("OperatorScreen", () => {
   })
 
   it("says the map is unavailable when the site fails to load", () => {
-    mockSite({ isError: true })
+    mockSite({ isError: true, failureCount: 1 }) // a 4xx: not retried
     render(<OperatorScreen />)
     expect(screen.getByText(messages.map.unavailable)).toBeInTheDocument()
     expect(screen.queryByTestId("site-map")).not.toBeInTheDocument()
+    // No banner: it would promise a map that no retry will load.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 })

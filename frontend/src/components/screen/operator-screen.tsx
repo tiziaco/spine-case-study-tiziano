@@ -38,7 +38,9 @@ export function OperatorScreen() {
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
   const siteFailed = site.failureCount > 0 // reset by a successful read
-  const problem = useConnectionProblem(stream.status, stream.freshAt, siteFailed)
+  // Pending while it retries. A 4xx is not retried: the read has failed for good, and the map area says so.
+  const siteRetrying = site.isPending && siteFailed
+  const problem = useConnectionProblem(stream.status, stream.freshAt, siteRetrying)
   const connection = connectionState(stream.status, siteFailed)
   const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
   const live = usePicture({ enabled: stream.status !== "connecting" })

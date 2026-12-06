@@ -11,17 +11,18 @@ const STALE_AFTER_MS = 5_000
 
 // Whether the live side is out of date, and what to say. The screen calls it once and gives the result to the
 // banner and to the sensor block, so the two can never disagree. Wall clock on purpose: it measures whether data
-// is arriving now. `siteFailed`: the site read has failed and is retrying. The stream opens only after it, so
-// without this the map area would show a placeholder and nothing would say why.
+// is arriving now. `siteRetrying`: the site read has failed and is retrying. The stream opens only after it, so
+// without this the map area would show a placeholder and nothing would say why. A read that failed for good is not
+// retrying: the banner would promise a map that never comes, and the map area already says it could not be loaded.
 export function useConnectionProblem(
   status: ConnectionStatus,
   freshAt: number | null,
-  siteFailed: boolean,
+  siteRetrying: boolean,
 ): string | null {
   const now = useNow(1_000)
   return status === "reconnecting"
     ? messages.connection.reconnecting
-    : status === "connecting" && siteFailed
+    : status === "connecting" && siteRetrying
       ? messages.connection.unreachable
       : status === "live" && freshAt !== null && now - freshAt > STALE_AFTER_MS
         ? messages.connection.stale(Math.floor((now - freshAt) / 1000))

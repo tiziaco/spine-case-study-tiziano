@@ -10,8 +10,8 @@ const NOW = 100_000
 describe("useConnectionProblem", () => {
   beforeEach(() => vi.useFakeTimers({ now: NOW }))
   afterEach(() => vi.useRealTimers())
-  const problem = (status: ConnectionStatus, freshAt: number | null, siteFailed = false) =>
-    renderHook(() => useConnectionProblem(status, freshAt, siteFailed))
+  const problem = (status: ConnectionStatus, freshAt: number | null, siteRetrying = false) =>
+    renderHook(() => useConnectionProblem(status, freshAt, siteRetrying))
 
   it("is none while live and fresh", () => {
     expect(problem("live", NOW - 1_000).result.current).toBeNull()
@@ -21,7 +21,7 @@ describe("useConnectionProblem", () => {
     expect(problem("connecting", null).result.current).toBeNull()
   })
 
-  it("says the server can't be reached while the site read fails, before the stream is tried", () => {
+  it("says the server can't be reached while the site read retries, before the stream is tried", () => {
     expect(problem("connecting", null, true).result.current).toBe(messages.connection.unreachable)
   })
 

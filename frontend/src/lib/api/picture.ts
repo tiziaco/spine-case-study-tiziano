@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
+
+import { HISTORY_WINDOW_MS } from "@/lib/time"
 
 import { apiFetch, retryLive } from "./fetcher"
 import type { ObjectClass } from "./site"
@@ -29,6 +31,7 @@ export type Picture = {
 export const pictureKeys = {
   all: ["picture"] as const,
   live: ["picture", "live"] as const,
+  at: (atMs: number | null) => ["picture", "at", atMs] as const,
 }
 
 // The live picture: read once the event stream is open (`enabled`), re-read on every reconnect by
@@ -41,4 +44,27 @@ export function usePicture({ enabled }: { enabled: boolean }) {
     retry: retryLive, // until it loads: tracks events are dropped while there is no picture
     meta: { silentError: true }, // live data: the connection banner owns failures
   })
+}
+
+// The saved picture at T. Final once read: a saved picture is never rewritten, and `staleTime: Infinity` keeps it.
+// Scrubbing keeps the last frame on screen until the next arrives. A failed read is silent: the review bar names it.
+export function useSnapshot(atMs: number | null) {
+  return useQuery({
+    queryKey: pictureKeys.at(atMs),
+    queryFn: () => apiFetch<Picture>(`/api/snapshot?at=${atMs}`),
+    enabled: atMs !== null,
+    placeholderData: keepPreviousData,
+    meta: { silentError: true },
+  })
+}
+
+export type TimelineRange = { fromMs: number; toMs: number }
+
+// From the oldest saved picture, at most 15 minutes back, to the live picture. The `max`: after a feed gap the
+// saves reach back further than 15 minutes of clock. Null while there is nothing to scrub over: no clock, nothing
+// saved, a single save, or a clock behind the saves (a feed that started over).
+export function timelineRange(live: Picture | undefined): TimelineRange | null {
+  if (!live || live.at_ms === null || live.oldest_at_ms === null) return null
+  const fromMs = Math.max(live.oldest_at_ms, live.at_ms - HISTORY_WINDOW_MS)
+  return fromMs < live.at_ms ? { fromMs, toMs: live.at_ms } : null
 }

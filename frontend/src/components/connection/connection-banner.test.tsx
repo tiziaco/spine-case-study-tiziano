@@ -30,6 +30,18 @@ describe("ConnectionBanner", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(messages.connection.stale(6))
   })
 
+  it("names what stopped: the alarms and the live picture", () => {
+    render(<ConnectionBanner status="reconnecting" freshAt={NOW} />)
+    expect(screen.getByRole("alert")).toHaveTextContent("Connection lost. Alarms and the live picture are not updating.")
+  })
+
+  it("names what may be out of date", () => {
+    render(<ConnectionBanner status="live" freshAt={NOW - 6_000} />)
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No sensor data for 6 s. Alarms and the live picture may be out of date.",
+    )
+  })
+
   it("appears by itself once the picture has been still for too long", () => {
     render(<ConnectionBanner status="live" freshAt={NOW} />)
     act(() => vi.advanceTimersByTime(5_000))

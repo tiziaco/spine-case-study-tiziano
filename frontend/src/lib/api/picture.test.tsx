@@ -1,0 +1,59 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { renderHook, waitFor } from "@testing-library/react"
+import type { ReactNode } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { type Picture, timelineRange, useSnapshot } from "./picture"
+
+const T0 = 1_792_889_400_000
+const MIN = 60_000
+const live = (at_ms: number | null, oldest_at_ms: number | null): Picture => ({ at_ms, oldest_at_ms, objects: [], sensors: [] })
+
+describe("timelineRange", () => {
+  it.each([
+    ["a full window", live(T0 + 20 * MIN, T0 + 5 * MIN + 1000), { fromMs: T0 + 5 * MIN + 1000, toMs: T0 + 20 * MIN }],
+    ["after a restart: from the first save", live(T0 + 20 * MIN, T0 + 19 * MIN), { fromMs: T0 + 19 * MIN, toMs: T0 + 20 * MIN }],
+    ["after a feed gap: 15 minutes at most", live(T0 + 20 * MIN, T0), { fromMs: T0 + 5 * MIN, toMs: T0 + 20 * MIN }],
+    ["one save: no width yet", live(T0, T0), null],
+    ["no clock", live(null, T0), null],
+    ["nothing saved", live(T0, null), null],
+    ["the clock behind the saves (a feed that started over)", live(T0, T0 + MIN), null],
+    ["not loaded", undefined, null],
+  ])("%s", (_name, picture, range) => {
+    expect(timelineRange(picture)).toEqual(range)
+  })
+})
+
+describe("useSnapshot", () => {
+  const saved = live(T0 + 5000, T0)
+  let client: QueryClient // one per test, the same across rerenders
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+
+  it("reads the saved picture at T, and nothing while live", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(saved)))
+    vi.stubGlobal("fetch", fetchMock)
+    const { result, rerender } = renderHook(({ atMs }) => useSnapshot(atMs), {
+      wrapper,
+      initialProps: { atMs: null as number | null },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    rerender({ atMs: T0 + 5000 })
+    await waitFor(() => expect(result.current.data).toEqual(saved))
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/snapshot?at=${T0 + 5000}`)
+  })
+  it("keeps the last frame while the next one loads", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(saved)))
+    vi.stubGlobal("fetch", fetchMock)
+    const { result, rerender } = renderHook(({ atMs }) => useSnapshot(atMs), { wrapper, initialProps: { atMs: T0 + 5000 } })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {})) // the next read never answers
+    rerender({ atMs: T0 + 6000 })
+    expect([result.current.data, result.current.isPlaceholderData]).toEqual([saved, true])
+  })
+})

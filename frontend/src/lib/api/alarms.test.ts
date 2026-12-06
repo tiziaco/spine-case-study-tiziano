@@ -22,6 +22,7 @@ function alarm(overrides: Partial<Alarm>): Alarm {
 }
 
 const ack: Ack = { operator: "Tiziano", acked_at: "2026-10-25T00:53:02Z", acked_at_ms: 5000 }
+const T0 = 1_792_889_400_000
 
 describe("upsertAlarm", () => {
   it("replaces an alarm it already has and appends a new one", () => {
@@ -81,7 +82,35 @@ describe("alarmedObjects", () => {
       alarm({ id: "2", object_id: "x", ack }),
       alarm({ id: "3", object_id: "y", ack }),
       alarm({ id: "4", object_id: "z", closed_at_ms: 2000 }),
-    ])
+    ], null)
     expect([...looks]).toEqual([["x", "unacknowledged"], ["y", "acknowledged"]])
+  })
+})
+
+describe("alarmedObjects at T", () => {
+  const s = (seconds: number) => T0 + seconds * 1000
+  // The recording's first alarm: opened 131 s in (raised at 133 s), closed 153 s in.
+  const first = alarm({ object_id: "drone", opened_at_ms: s(131), closed_at_ms: s(153), close_reason: "left" })
+
+  it.each([
+    [130, false],
+    [131, true], // from its opened time, 2 s before it was raised
+    [152, true],
+    [153, false], // the closed time is the first second outside the zone
+  ])("at %i s the drone is marked: %s", (second, marked) => {
+    expect(alarmedObjects([first], s(second)).has("drone")).toBe(marked)
+  })
+  it("is acknowledged from the ack's picture time on, unacknowledged before", () => {
+    const acked = { ...first, ack: { ...ack, acked_at_ms: s(140) } }
+    const looks = [139, 140, 152].map((second) => alarmedObjects([acked], s(second)).get("drone"))
+    expect(looks).toEqual(["unacknowledged", "acknowledged", "acknowledged"])
+  })
+  it("marks an alarm that is still open, from its opened time", () => {
+    const open = alarm({ object_id: "drone", opened_at_ms: s(131) })
+    expect([130, 131, 900].map((second) => alarmedObjects([open], s(second)).has("drone"))).toEqual([false, true, true])
+  })
+  it("lets unacknowledged win at T", () => {
+    const acked = { ...first, id: "1", ack: { ...ack, acked_at_ms: s(140) } }
+    expect(alarmedObjects([acked, { ...first, id: "2" }], s(150)).get("drone")).toBe("unacknowledged")
   })
 })

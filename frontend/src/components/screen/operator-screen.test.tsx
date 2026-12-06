@@ -4,20 +4,34 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
-import { type Picture, type PictureObject, usePicture } from "@/lib/api/picture"
+import { type Picture, type PictureObject, usePicture, useSnapshot } from "@/lib/api/picture"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { OperatorScreen } from "./operator-screen"
 
 vi.mock("@/lib/api/events")
 vi.mock("@/lib/api/health")
-vi.mock("@/lib/api/picture")
 vi.mock("@/lib/api/site")
-// The pure functions stay real: the screen derives the map's highlight with them.
+// The pure functions stay real: the screen derives the map's highlight and the timeline's range with them.
+vi.mock("@/lib/api/picture", async (original) => ({
+  ...(await original<typeof import("@/lib/api/picture")>()),
+  usePicture: vi.fn(),
+  useSnapshot: vi.fn(),
+}))
 vi.mock("@/lib/api/alarms", async (original) => ({
   ...(await original<typeof import("@/lib/api/alarms")>()),
   useAlarms: vi.fn(),
   useAcknowledgeAlarm: () => ({ mutate: vi.fn(), isPending: false }), // the rows need it; this test does not ack
+}))
+// The Base UI slider hides its thumb until it can measure the layout, and jsdom has none: no element has the role
+// "slider". The timeline bar has its own tests; here a button stands in for it and sends the T a test sets.
+const timeline = vi.hoisted(() => ({ atMs: 0 }))
+vi.mock("@/components/timeline/timeline-bar", () => ({
+  TimelineBar: ({ onReview }: { onReview: (atMs: number | null) => void }) => (
+    <button type="button" onClick={() => onReview(timeline.atMs)}>
+      review
+    </button>
+  ),
 }))
 // Leaflet needs a real browser layout; the screen test only checks what the map is given.
 vi.mock("@/components/map/site-map", () => ({
@@ -35,6 +49,27 @@ const picture = (at_ms: number | null, objects: PictureObject[]): Picture => ({
   objects,
   sensors: [],
 })
+const T0 = 1_792_889_400_000
+const s = (seconds: number) => T0 + seconds * 1000
+const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
+const other: PictureObject = { ...drone, id: "a3f9c2e1-2" }
+const frame = (at_ms: number | null, objects: PictureObject[]): Picture => ({ at_ms, oldest_at_ms: T0, objects, sensors: [] })
+const openAlarm: Alarm = {
+  id: "a3f9c2e1-a1",
+  zone_id: "restricted-core",
+  object_id: drone.id,
+  object_class: "drone",
+  opened_at_ms: 0,
+  last_seen_at_ms: 0,
+  closed_at_ms: null,
+  close_reason: null,
+  sensors: ["rf-1"],
+  lat: 0,
+  lon: 0,
+  ack: null,
+}
+// The recording's first alarm, on the drone.
+const first: Alarm = { ...openAlarm, object_id: drone.id, opened_at_ms: s(131), closed_at_ms: s(153), close_reason: "left" }
 
 function mockHealth(state: Partial<ReturnType<typeof useHealth>>) {
   vi.mocked(useHealth).mockReturnValue({ isPending: false, isSuccess: false, ...state } as ReturnType<
@@ -65,7 +100,77 @@ describe("OperatorScreen", () => {
     mockStream("connecting")
     mockPicture({})
     mockAlarms({})
+    vi.mocked(useSnapshot).mockReturnValue({ data: undefined, isPlaceholderData: false, isError: false } as ReturnType<
+      typeof useSnapshot
+    >)
     localStorage.clear()
+  })
+
+  // Live at 700 s with two objects; the snapshot read answers with `saved` for any T.
+  function liveScreen(saved: Picture | undefined, alarms: Alarm[] = []) {
+    mockSite({ isSuccess: true, data: site })
+    mockStream("live")
+    mockPicture({ isPending: false, data: frame(s(700), [drone, other]) })
+    mockAlarms({ isPending: false, data: alarms })
+    vi.mocked(useSnapshot).mockImplementation(
+      (atMs) => ({ data: atMs === null ? undefined : saved, isPlaceholderData: false, isError: false }) as ReturnType<typeof useSnapshot>,
+    )
+    return render(<OperatorScreen />)
+  }
+  // The timeline sends T, as the real bar does once the thumb rests or is released.
+  const review = (atMs: number) => {
+    timeline.atMs = atMs
+    fireEvent.click(screen.getByRole("button", { name: "review" }))
+  }
+
+  it("draws the saved picture in review, and the live one again after Back to live", () => {
+    liveScreen(frame(s(140), [drone]))
+    expect(screen.getByTestId("site-map")).toHaveTextContent("2 objects")
+    review(s(140))
+    expect(useSnapshot).toHaveBeenLastCalledWith(s(140))
+    expect(screen.getByTestId("site-map")).toHaveTextContent("1 objects")
+    expect(screen.getByRole("status")).toHaveTextContent("Review · picture from 02:52:20 GMT+2 · 9 min 20 s ago")
+    fireEvent.click(screen.getByRole("button", { name: messages.review.backToLive }))
+    expect(useSnapshot).toHaveBeenLastCalledWith(null)
+    expect(screen.getByTestId("site-map")).toHaveTextContent("2 objects")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+  it("never draws the live picture while a review frame loads", () => {
+    liveScreen(undefined)
+    review(s(140))
+    expect(screen.getByTestId("site-map")).toHaveTextContent("0 objects")
+  })
+  it("keeps the alarm list live in review", () => {
+    liveScreen(frame(s(140), [drone]), [{ ...first, closed_at_ms: null, close_reason: null }])
+    const row = "since 02:52:11 GMT+2 · 9 min 29 s" // to the live clock, 700 s in
+    expect(screen.getByText(row)).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: messages.alarms.title })).toBeInTheDocument()
+    review(s(140))
+    expect(screen.getByText(row)).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: messages.alarms.titleLive })).toBeInTheDocument()
+  })
+  it("marks objects as of the picture on screen", () => {
+    liveScreen(frame(s(140), [drone]), [first]) // T is 160 s, in a feed gap: the picture is from 140 s
+    expect(screen.getByTestId("site-map")).toHaveTextContent("0 alarmed") // live: the alarm is closed
+    review(s(160))
+    expect(screen.getByTestId("site-map")).toHaveTextContent("1 alarmed") // open at 140 s, closed by 160 s
+  })
+  it("shows the connection banner in review", () => {
+    const { rerender } = liveScreen(frame(s(140), [drone]))
+    review(s(140))
+    mockStream("reconnecting")
+    rerender(<OperatorScreen />)
+    expect(screen.getByRole("alert")).toHaveTextContent(messages.connection.reconnecting)
+    expect(screen.getByRole("status")).toBeInTheDocument() // still in review
+  })
+  it("can go back to live when the timeline has lost its range", () => {
+    const { rerender } = liveScreen(frame(s(140), [drone]))
+    review(s(140))
+    mockPicture({ isPending: false, data: { at_ms: null, oldest_at_ms: null, objects: [], sensors: [] } }) // the backend restarted
+    rerender(<OperatorScreen />)
+    expect(screen.getByRole("status")).toBeInTheDocument() // nothing threw; still in review
+    fireEvent.click(screen.getByRole("button", { name: messages.review.backToLive }))
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
 
   it("shows the backend as up", () => {
@@ -109,7 +214,6 @@ describe("OperatorScreen", () => {
   it("renders the picture's objects on the map", () => {
     mockSite({ isSuccess: true, data: site })
     mockStream("live")
-    const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
     mockPicture({ isPending: false, data: picture(0, [drone]) })
     render(<OperatorScreen />)
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 objects")
@@ -126,30 +230,8 @@ describe("OperatorScreen", () => {
   it("highlights the object an open alarm points at", () => {
     mockSite({ isSuccess: true, data: site })
     mockStream("live")
-    const drone: PictureObject = {
-      id: "a3f9c2e1-1",
-      object_class: "drone",
-      lat: 0,
-      lon: 0,
-      sensors: ["rf-1"],
-      last_seen_ms: 0,
-    }
-    const alarm: Alarm = {
-      id: "a3f9c2e1-a1",
-      zone_id: "restricted-core",
-      object_id: drone.id,
-      object_class: "drone",
-      opened_at_ms: 0,
-      last_seen_at_ms: 0,
-      closed_at_ms: null,
-      close_reason: null,
-      sensors: ["rf-1"],
-      lat: 0,
-      lon: 0,
-      ack: null,
-    }
     mockPicture({ isPending: false, data: picture(0, [drone]) })
-    mockAlarms({ isPending: false, data: [alarm] })
+    mockAlarms({ isPending: false, data: [openAlarm] })
     render(<OperatorScreen />)
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 alarmed")
   })

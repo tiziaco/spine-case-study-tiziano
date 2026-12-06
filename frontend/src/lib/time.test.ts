@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { formatDuration, formatSiteTime } from "./time"
+import { formatDuration, formatSiteTime, roundToSecond } from "./time"
 
 const T0 = 1_792_889_400_000 // the recording's start: 02:50:00 GMT+2 in Europe/Berlin
 const BERLIN = "Europe/Berlin"
@@ -32,5 +32,15 @@ describe("formatDuration", () => {
     [5_000, 3_000, "0 s"], // a clock that restarted behind the alarm: never negative
   ])("from %i to %i is %s", (from, to, text) => {
     expect(formatDuration(from, to)).toBe(text)
+  })
+})
+
+describe("roundToSecond", () => {
+  it.each([
+    [T0 + 131_499, T0 + 131_000],
+    [T0 + 131_500, T0 + 132_000],
+    [T0, T0],
+  ])("%i is %i", (ms, second) => {
+    expect(roundToSecond(ms)).toBe(second)
   })
 })

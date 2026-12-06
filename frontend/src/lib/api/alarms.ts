@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { HISTORY_WINDOW_MS } from "@/lib/time"
+
 import { apiFetch, retryLive } from "./fetcher"
 import type { ObjectClass } from "./site"
 
@@ -34,10 +36,6 @@ export const alarmKeys = {
   all: ["alarms"] as const,
   list: ["alarms", "list"] as const,
 }
-
-// The same rule as GET /api/alarms: a closed, acknowledged alarm leaves the list 15 minutes of picture clock
-// after it closed. Applied here too as the clock moves, because no event announces it.
-const HISTORY_WINDOW_MS = 15 * 60 * 1000
 
 // Read once the event stream is open (`enabled`), re-read on every reconnect by useEventStream, and kept current
 // by `alarm` events in between, like the live picture.
@@ -78,18 +76,27 @@ export function sortAlarms(alarms: Alarm[]): Alarm[] {
   return alarms.toSorted((a, b) => group(a) - group(b) || a.opened_at_ms - b.opened_at_ms)
 }
 
+// The same rule as GET /api/alarms: a closed, acknowledged alarm leaves the list 15 minutes of picture clock
+// after it closed. Applied here too as the clock moves, because no event announces it.
 // With no picture clock yet, keep what the server sent: it filtered on its own clock.
 export function visibleAlarms(alarms: Alarm[], atMs: number | null): Alarm[] {
   if (atMs === null) return alarms
   return alarms.filter((a) => a.ack === null || a.closed_at_ms === null || atMs - a.closed_at_ms <= HISTORY_WINDOW_MS)
 }
 
-// Object id → how to draw it, from open alarms only. An object with several takes "unacknowledged" if any is.
-export function alarmedObjects(alarms: Alarm[]): Map<string, AlarmLook> {
+// Object id → how to draw it. Live (`atMs` null): from open alarms. At T: as of T, from the alarm's opened time
+// until its closed time (the first second outside the zone), acknowledged from the ack's picture time on.
+// An object with several takes "unacknowledged" if any is.
+export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmLook> {
   const looks = new Map<string, AlarmLook>()
   for (const a of alarms) {
-    if (a.closed_at_ms !== null) continue
-    if (a.ack === null) looks.set(a.object_id, "unacknowledged")
+    const counts =
+      atMs === null
+        ? a.closed_at_ms === null
+        : a.opened_at_ms <= atMs && (a.closed_at_ms === null || a.closed_at_ms > atMs)
+    if (!counts) continue
+    const acked = a.ack !== null && (atMs === null || a.ack.acked_at_ms <= atMs)
+    if (!acked) looks.set(a.object_id, "unacknowledged")
     else if (!looks.has(a.object_id)) looks.set(a.object_id, "acknowledged")
   }
   return looks

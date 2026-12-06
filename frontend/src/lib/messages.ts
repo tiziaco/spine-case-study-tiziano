@@ -18,11 +18,12 @@ export const messages = {
     object: (objectClass: string, sensors: string[]) => `${objectClass} · seen by ${sensors.join(", ")}`,
   },
   connection: {
-    reconnecting: "Connection lost. The picture is not updating.",
-    stale: (seconds: number) => `No sensor data for ${seconds} s. The picture may be out of date.`,
+    reconnecting: "Connection lost. Alarms and the live picture are not updating.",
+    stale: (seconds: number) => `No sensor data for ${seconds} s. Alarms and the live picture may be out of date.`,
   },
   alarms: {
     title: "Alarms",
+    titleLive: "Alarms · live",
     none: "No alarms.",
     open: "Open",
     closed: "Closed",
@@ -41,7 +42,17 @@ export const messages = {
     missing: "Enter your name to acknowledge alarms.",
     recording: (name: string) => `Acknowledging as ${name}`,
   },
-  placeholders: {
-    timeline: "Timeline",
+  timeline: {
+    live: (time: string) => `Live · ${time}`,
+  },
+  review: {
+    backToLive: "Back to live",
+    at: (time: string) => `Review · picture from ${time}`,
+    ago: (duration: string) => `${duration} ago`,
+    gap: (time: string) => `none saved at ${time}`,
+    none: (time: string) => `Review · no picture saved for ${time}`,
+    loading: (time: string) => `Review · loading ${time}…`,
+    loadingNext: "Loading…",
+    failed: (time: string) => `Review · the picture for ${time} could not be loaded`,
   },
 } as const

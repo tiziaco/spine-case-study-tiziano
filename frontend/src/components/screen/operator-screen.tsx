@@ -3,12 +3,14 @@ import { useMemo, useState } from "react"
 import { AlarmList } from "@/components/alarms/alarm-list"
 import { ConnectionBanner } from "@/components/connection/connection-banner"
 import { SiteMap } from "@/components/map/site-map"
+import { ReviewBar } from "@/components/timeline/review-bar"
+import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
-import { type PictureObject, usePicture } from "@/lib/api/picture"
+import { type PictureObject, timelineRange, usePicture, useSnapshot } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/lib/operator"
@@ -17,16 +19,25 @@ import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/li
 const NO_OBJECTS: PictureObject[] = []
 const NO_ALARMS: Alarm[] = []
 
-// The one screen: map | alarm panel, timeline bar, connection banner. The timeline is a placeholder for now.
-// It owns the alarm list, because the map needs the same data, and the operator's name.
+// The one screen: map | alarm panel, timeline bar, connection banner. It owns the alarm list, because the map
+// needs the same data, and the operator's name.
+// Live: the map draws the live picture. Review (the timeline set T): the map draws the saved picture at T, and
+// the alarm list, the banners and the live picture in the cache keep going live.
 export function OperatorScreen() {
   const health = useHealth()
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
-  const picture = usePicture({ enabled: stream.status !== "connecting" })
+  const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
+  const live = usePicture({ enabled: stream.status !== "connecting" })
+  const snapshot = useSnapshot(reviewAtMs)
+  const shown = reviewAtMs === null ? live.data : snapshot.data // in review, never the live picture
   const alarms = useAlarms({ enabled: stream.status !== "connecting" })
-  const alarmed = useMemo(() => alarmedObjects(alarms.data ?? NO_ALARMS), [alarms.data])
+  // In review the marking is as of the picture on screen: its own time, which is T except inside a feed gap.
+  const alarmed = useMemo(
+    () => alarmedObjects(alarms.data ?? NO_ALARMS, reviewAtMs === null ? null : (shown?.at_ms ?? reviewAtMs)),
+    [alarms.data, reviewAtMs, shown?.at_ms],
+  )
   const [name, setName] = useState(() => getOperator() ?? "") // safe: the screen only runs in the browser
   const operator = toOperator(name)
   const status = health.isPending
@@ -70,22 +81,49 @@ export function OperatorScreen() {
                 {messages.map.unavailable}
               </p>
             ) : (
-              <SiteMap site={site.data} objects={picture.data?.objects ?? NO_OBJECTS} alarmed={alarmed} />
+              <SiteMap site={site.data} objects={shown?.objects ?? NO_OBJECTS} alarmed={alarmed} />
             )}
           </div>
+          {/* Review: an amber frame over the map, above Leaflet's panes, letting the map take the pointer. */}
+          {reviewAtMs !== null && (
+            <div className="pointer-events-none absolute inset-0 z-[1100] border-4 border-amber-500" />
+          )}
           {/* Above Leaflet's panes and controls (z-index up to 1000). */}
           <div className="pointer-events-none absolute inset-x-4 top-4 z-[1100] flex justify-center">
-            <div className="pointer-events-auto w-full max-w-xl">
+            <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-2">
+              {reviewAtMs !== null && site.isSuccess && (
+                <ReviewBar
+                  reviewAtMs={reviewAtMs}
+                  picture={snapshot.data}
+                  loading={snapshot.isPlaceholderData}
+                  failed={snapshot.isError}
+                  liveAtMs={live.data?.at_ms ?? null}
+                  timeZone={site.data.timezone}
+                  onBackToLive={() => setReviewAtMs(null)}
+                />
+              )}
               <ConnectionBanner status={stream.status} freshAt={stream.freshAt} />
             </div>
           </div>
         </section>
         <aside className="min-h-0 overflow-y-auto border-l p-4">
-          <h2 className="mb-2 font-heading font-semibold">{messages.alarms.title}</h2>
-          <AlarmList alarms={alarms.data} site={site.data} atMs={picture.data?.at_ms ?? null} operator={operator} />
+          <h2 className="mb-2 font-heading font-semibold">
+            {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}
+          </h2>
+          <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
         </aside>
       </main>
-      <footer className="border-t px-4 py-4 text-muted-foreground">{messages.placeholders.timeline}</footer>
+      {/* The same height before the site has loaded, so the map does not jump. */}
+      <footer className="min-h-16 border-t px-4 pt-4">
+        {site.isSuccess && (
+          <TimelineBar
+            range={timelineRange(live.data)}
+            reviewAtMs={reviewAtMs}
+            timeZone={site.data.timezone}
+            onReview={setReviewAtMs}
+          />
+        )}
+      </footer>
     </div>
   )
 }

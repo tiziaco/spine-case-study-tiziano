@@ -13,9 +13,16 @@ class Settings(BaseSettings):
     static_dir: Path = Path("static")  # the exported UI; absent in dev and tests
     history_window_s: int = 900  # the timeline's 15 minutes
     tick_interval_s: float = 1.0  # SSE publish + alarm persist cadence
-    # A track silent this long (sensor time) is dropped, so a reused track ID starts fresh (data-notes #13).
-    # Placeholder, not tuned: above the worst delivery lag (~5.5 s), below the 51 s before W-0101 is reused.
+    # A track silent this long (picture clock) is dropped, so a reused track ID starts fresh (data-notes #13).
+    # Decided: 1.6 s above the worst first-copy lag (8.4 s), far below the 51 s before W-0101 is reused.
     track_timeout_s: float = 10.0
+    # Correlation gates, DECISIONS.md "How detections from several sensors become one object".
+    correlation_gate_airborne_m: float = 150.0  # drone, bird
+    correlation_gate_ground_m: float = 50.0  # person, vehicle, unknown
+    fusion_fresh_s: float = 3.0  # a track updated this recently counts towards its object's position (same entry)
+    # Sensors whose clock never moves the picture clock, DECISIONS.md "Which clock drives the picture".
+    # Set as a JSON list: APP_UNTRUSTED_CLOCK_SENSORS='["rf-2"]'; '[]' trusts every sensor.
+    untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})
     ingest_enabled: bool = True  # off in API tests
 
 

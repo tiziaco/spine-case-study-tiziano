@@ -4,6 +4,8 @@ Row-level rules from data-notes §A, in the order they must run:
 
 - #2 `ts` in float seconds (rf-2 after its reboot) → integer ms.
 - #3 no valid position → dropped. Runs before dedup, so a broken first copy never hides a valid second one.
+  Nor a stated accuracy (`pos_sigma_m`, or the tower's range and bearing sigmas): a position with no stated
+  error cannot be weighted against the other sensors'.
 - #4 `lat`/`lon` swapped → swapped back when that puts the point on site (repair, don't drop).
 - #5 duplicate `msg_id` → keep the first *valid* copy.
 - #6 higher `rev` for the same (sensor, track, ts) supersedes the lower one.
@@ -30,7 +32,7 @@ _SECONDS_BELOW = 1e11
 # that stand within ~1 km of the centre; a swapped frame lands ~4,000 km away (#4). Any value in between works.
 SITE_RADIUS_M = 10_000
 
-_EARTH_RADIUS_M = 6_371_000
+EARTH_RADIUS_M = 6_371_000
 
 # How long dedup and revision keys are kept, in picture time. Re-deliveries arrive a median 2.7 s after the
 # first copy (#5). A copy arriving later than this is applied again, and the track store ignores it as late.
@@ -66,6 +68,12 @@ class Detection:
     lon: float
     object_class: ObjectClass
     rev: int
+    # The stated accuracy as one error ellipse, the same for both sensor kinds: one axis along the line of sight
+    # (`bearing_deg`, degrees from true north), one across it. A tower is surer of its bearing than of its range
+    # (in the recording ~2 m across against ~10 m along); RF gives a circle.
+    bearing_deg: float
+    sigma_along_m: float
+    sigma_across_m: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +97,7 @@ def distance_m(a: LatLon, b: LatLon) -> float:
     (lat1, lon1), (lat2, lon2) = a, b
     x = math.radians(lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2))
     y = math.radians(lat2 - lat1)
-    return _EARTH_RADIUS_M * math.hypot(x, y)
+    return EARTH_RADIUS_M * math.hypot(x, y)
 
 
 class Cleaner:
@@ -123,13 +131,17 @@ class Cleaner:
         ):
             self._counters.invalid += 1
             return None
+        ellipse = _error_ellipse(raw)
+        if ellipse is None:
+            self._counters.invalid += 1
+            return None
         position = self._position(raw.get("lat"), raw.get("lon"))
         if position is None:
             return None
         lat, lon = position
         ts_ms, converted = ts
         self._counters.ts_seconds += converted  # counted once the row is kept: a repair actually applied
-        return Detection(sensor, msg_id, track_id, ts_ms, lat, lon, object_class, rev)
+        return Detection(sensor, msg_id, track_id, ts_ms, lat, lon, object_class, rev, *ellipse)
 
     def status(self, raw: dict) -> Status | None:
         sensor, state, ts = raw.get("sensor"), raw.get("state"), normalise_ts(raw.get("ts"))
@@ -208,6 +220,19 @@ class _RecentKeys[K, V]:
             self._items.popitem(last=False)
 
 
+def _error_ellipse(raw: dict) -> tuple[float, float, float] | None:
+    """(bearing_deg, sigma_along_m, sigma_across_m), or None if the stated accuracy is missing or unusable."""
+    if "pos_sigma_m" in raw:  # RF: a circle, which has no direction
+        sigma = raw["pos_sigma_m"]
+        return (0.0, float(sigma), float(sigma)) if _is_positive(sigma) else None
+    bearing, range_m = raw.get("bearing_deg"), raw.get("range_m")
+    range_sigma, bearing_sigma = raw.get("range_sigma_m"), raw.get("bearing_sigma_deg")
+    if not _is_number(bearing) or not all(_is_positive(v) for v in (range_m, range_sigma, bearing_sigma)):
+        return None
+    # Across the line of sight, a bearing error of σ radians is σ × range metres.
+    return float(bearing), float(range_sigma), range_m * math.radians(bearing_sigma)
+
+
 def is_object_class(value: object) -> TypeGuard[ObjectClass]:
     return isinstance(value, str) and value in OBJECT_CLASSES
 
@@ -218,3 +243,7 @@ def _is_text(value: object) -> TypeGuard[str]:
 
 def _is_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_positive(value: object) -> TypeGuard[int | float]:
+    return _is_number(value) and value > 0

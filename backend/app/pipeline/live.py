@@ -3,18 +3,22 @@
 Only the ingest task changes it, through synchronous methods: a method never yields to the event loop, so
 readers (the ticker, HTTP handlers) never see a half-applied message, and no locks are needed.
 
-"Now" is the picture clock, `now_ms`: the latest sensor time processed. Never the wall clock, so a sped-up
-replay and the tests behave the same as a live feed.
+"Now" is the picture clock, `now_ms`: the latest time from a sensor whose clock is trusted. A sensor in
+`untrusted_clock_sensors` (rf-2, whose clock runs ~2 s ahead, data-notes #8) is processed like
+any other, but its timestamps never move the clock. Never the wall clock, so a sped-up replay and the tests
+behave the same as a live feed.
+
+The picture is built once per second of that clock, by one step, when the clock enters a new whole second. A
+step sees what arrived before the line that moved the clock into its second, and is stamped with the whole
+second. Between steps, `picture` is the last one built: what the map shows and what later checks will run on.
 """
 
 from dataclasses import dataclass
 
-from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon, ObjectClass
+from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
+from app.pipeline.correlate import Correlator, LiveObject
 from app.pipeline.parse import parse_line
 from app.pipeline.tracks import TrackStore
-
-# How often silent tracks are swept, in picture time. `TrackStore.update` also checks on every detection.
-_EXPIRE_EVERY_MS = 1_000
 
 # A ts further ahead of the picture clock than this is a broken sensor clock, not a gap in the feed: a feed
 # silent for longer than the 10 s read timeout (runtime/ingest.py) reconnects, and that resets the clock. Normal
@@ -23,27 +27,38 @@ MAX_AHEAD_MS = 60_000
 
 
 @dataclass(frozen=True, slots=True)
-class LiveObject:
-    """One object in the picture. For now each sensor track is an object; correlating the tracks that see the
-    same physical object will replace how these are built, not their shape."""
-
-    id: str
-    object_class: ObjectClass
-    lat: float
-    lon: float
-    sensors: tuple[str, ...]  # contributing sensors
-    last_seen_ms: EpochMs
+class Picture:
+    at_ms: EpochMs | None  # the whole second of the picture clock it was built on; None before the first step
+    objects: tuple[LiveObject, ...]  # in creation order
 
 
 class LiveState:
-    def __init__(self, site_centre: LatLon, track_timeout_ms: EpochMs) -> None:
+    def __init__(
+        self,
+        site_centre: LatLon,
+        track_timeout_ms: EpochMs,
+        *,
+        gate_airborne_m: float,
+        gate_ground_m: float,
+        fusion_fresh_ms: EpochMs,
+        untrusted_clock_sensors: frozenset[str],
+        id_token: str,
+    ) -> None:
         self.counters = Counters()  # cumulative: survive stream reconnects
         self.connected = False  # the sensor feed, as last reported by the ingest task
         self.connections = 0
-        self.now_ms: EpochMs | None = None  # picture clock; None until the first message
+        self.now_ms: EpochMs | None = None  # picture clock; None until the first message from a trusted sensor
+        self._untrusted_clock_sensors = untrusted_clock_sensors
         self._cleaner = Cleaner(site_centre, self.counters)
         self._tracks = TrackStore(track_timeout_ms, self.counters)
-        self._expired_at_ms: EpochMs = 0
+        self._correlator = Correlator(
+            site_centre,
+            gate_airborne_m=gate_airborne_m,
+            gate_ground_m=gate_ground_m,
+            fresh_ms=fusion_fresh_ms,
+            id_token=id_token,
+        )
+        self.picture = Picture(None, ())  # replaced whole by each step, never changed in place
         self._reset_pending = False
 
     # Mutations: the ingest task only.
@@ -62,18 +77,22 @@ class LiveState:
         if raw["type"] == "status":
             status = self._cleaner.status(raw)
             if status is not None and not self._too_far_ahead(status.ts):
-                self._advance(status.ts)  # heartbeats keep the clock moving, so silent tracks still expire
+                self._advance(status.sensor, status.ts)  # heartbeats keep the clock moving: silent tracks expire
             return
 
         detection = self._cleaner.detection(raw)
         if detection is None or self._too_far_ahead(detection.ts):
             return
-        now_ms = self._advance(detection.ts)
+        now_ms = self._advance(detection.sensor, detection.ts)
+        if now_ms is None:  # an untrusted sensor before the clock started: skipped before dedup, so a later copy
+            return  # of the same message is still used
         if not self._cleaner.is_first_valid_copy(detection, now_ms):
             return
         if not self._cleaner.is_latest_revision(detection, now_ms):
             return
-        self._tracks.update(detection, now_ms)
+        track = self._tracks.update(detection, now_ms)
+        if track is not None:  # a new track joins its object now, at its first detection, and stays with it
+            self._correlator.assign(track, self._tracks.tracks(), now_ms)
 
     def stream_connected(self) -> None:
         """A new connection starts a fresh picture, from its first line. What was sent while away is gone (the
@@ -91,9 +110,10 @@ class LiveState:
     def _reset(self) -> None:
         self._reset_pending = False
         self.now_ms = None
-        self._expired_at_ms = 0
+        self.picture = Picture(None, ())
         self._cleaner.clear()
         self._tracks.clear()
+        self._correlator.clear()  # object ids go on counting: they never repeat
 
     def _too_far_ahead(self, ts: EpochMs) -> bool:
         # The first message of a connection sets the clock unchecked: there is nothing to compare it with.
@@ -102,18 +122,19 @@ class LiveState:
             return True
         return False
 
-    def _advance(self, ts: EpochMs) -> EpochMs:
-        if self.now_ms is None or ts > self.now_ms:
+    def _advance(self, sensor: str, ts: EpochMs) -> EpochMs | None:
+        """Move the clock on a trusted sensor's time, and step if it entered a new second. Returns the clock: None
+        while no trusted sensor has set it."""
+        if sensor not in self._untrusted_clock_sensors and (self.now_ms is None or ts > self.now_ms):
             self.now_ms = ts
-        if self.now_ms - self._expired_at_ms >= _EXPIRE_EVERY_MS:
-            self._tracks.expire(self.now_ms)
-            self._expired_at_ms = self.now_ms
+        if self.now_ms is None:
+            return None
+        at_ms = self.now_ms - self.now_ms % 1000
+        if at_ms != self.picture.at_ms:  # a jump of several seconds runs one step, at the latest
+            self._step(at_ms)
         return self.now_ms
 
-    # Reads: anyone.
-
-    def objects(self) -> list[LiveObject]:
-        return sorted(
-            (LiveObject(t.id, t.object_class, t.lat, t.lon, (t.sensor,), t.ts) for t in self._tracks.tracks()),
-            key=lambda o: o.id,
-        )
+    def _step(self, at_ms: EpochMs) -> None:
+        self._tracks.expire(at_ms)
+        self.picture = Picture(at_ms, self._correlator.objects(self._tracks.tracks(), at_ms))
+        # Later branches add here, in order: the zone check, the alarm rules, the sensor check, the picture save.

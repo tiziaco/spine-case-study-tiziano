@@ -2,10 +2,17 @@
 
 import json
 
+from app.pipeline.clean import Cleaner, Counters, Detection
+from app.pipeline.correlate import LiveObject
+from app.pipeline.live import LiveState
+
 T0 = 1_792_889_400_000  # the recording's first heartbeat, epoch ms
 SITE_CENTRE = (48.3110, 11.9185)  # near restricted-core
 ON_SITE = (48.3105, 11.9180)  # (lat, lon)
 TIMEOUT_MS = 10_000
+
+# The accuracy fields every tower line in the recording carries. An RF line has `pos_sigma_m` instead.
+TOWER_ACCURACY = {"bearing_deg": 0.0, "range_m": 500.0, "range_sigma_m": 5.0, "bearing_sigma_deg": 0.5}
 
 
 def detection(
@@ -25,8 +32,37 @@ def detection(
         message["lat"] = lat
     if lon is not None:
         message["lon"] = lon
-    return json.dumps({**message, "class": cls, **extra})
+    accuracy = {} if "pos_sigma_m" in extra else TOWER_ACCURACY
+    return json.dumps({**message, "class": cls, **accuracy, **extra})
 
 
 def status(sensor: str = "tower-n", ts: float = T0, state: str = "ok") -> str:
     return json.dumps({"type": "status", "sensor": sensor, "ts": ts, "state": state})
+
+
+def cleaned(line: str) -> Detection:
+    """One detection line through a fresh cleaner, which must keep it."""
+    d = Cleaner(SITE_CENTRE, Counters()).detection(json.loads(line))
+    assert d is not None
+    return d
+
+
+def live_state(**overrides: object) -> LiveState:
+    """A LiveState with the decided values; rf-2's clock is not trusted, object ids start with `test-`."""
+    defaults: dict = dict(
+        site_centre=SITE_CENTRE,
+        track_timeout_ms=TIMEOUT_MS,
+        gate_airborne_m=150,
+        gate_ground_m=50,
+        fusion_fresh_ms=3000,
+        untrusted_clock_sensors=frozenset({"rf-2"}),
+        id_token="test",
+    )
+    return LiveState(**(defaults | overrides))
+
+
+def next_step(live: LiveState) -> tuple[LiveObject, ...]:
+    """Move the clock into the next whole second with a heartbeat, which runs one step: the objects it built."""
+    assert live.now_ms is not None
+    live.ingest(status(ts=live.now_ms - live.now_ms % 1000 + 1000))
+    return live.picture.objects

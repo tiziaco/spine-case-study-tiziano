@@ -1,22 +1,22 @@
-"""LiveState: ordering within a track (#9), expiry and track ID reuse (#13), the clock, reconnects."""
+"""LiveState: ordering within a track (#9), expiry and track ID reuse (#13), the clock, the step, reconnects."""
 
 import pytest
 
-from app.pipeline.clean import Counters, Detection
-from app.pipeline.live import LiveState
-from app.pipeline.tracks import TrackStore
-from tests.lines import SITE_CENTRE, T0, TIMEOUT_MS, detection, status
+from app.pipeline.live import LiveState, Picture
+from tests.lines import ON_SITE, T0, TIMEOUT_MS, detection, live_state, next_step, status
+
+RF2 = dict(sensor="rf-2", track_id="RF-2-1", cls="drone", pos_sigma_m=8.0)
 
 
 @pytest.fixture
 def live() -> LiveState:
-    return LiveState(SITE_CENTRE, TIMEOUT_MS)
+    return live_state()
 
 
 def test_a_late_message_never_moves_a_track_backwards(live: LiveState) -> None:
     live.ingest(detection("n-2", ts=T0 + 1000, lat=48.3102))
     live.ingest(detection("n-1", ts=T0, lat=48.3101))  # older, delivered later
-    [obj] = live.objects()
+    [obj] = next_step(live)
     assert (obj.lat, obj.last_seen_ms) == (48.3102, T0 + 1000)
     assert live.counters.out_of_order == 1
 
@@ -28,83 +28,152 @@ def test_the_clock_is_the_latest_sensor_time_and_never_goes_back(live: LiveState
     assert live.now_ms == T0 + 2000
 
 
-def test_one_object_per_sensor_track_for_now(live: LiveState) -> None:
+def test_an_untrusted_sensor_never_moves_the_clock(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(detection("r-1", ts=T0 + 1900, **RF2))  # rf-2 runs about 1.9 s ahead (#8)
+    live.ingest(status(sensor="rf-2", ts=T0 + 2500))
+    assert live.now_ms == T0
+    assert (live.counters.detections, live.counters.statuses) == (1, 2)  # still processed
+
+
+def test_an_untrusted_first_line_is_skipped(live: LiveState) -> None:
+    live.ingest(detection("r-1", ts=T0, **RF2))  # no clock yet, and rf-2 cannot start it
+    live.ingest(status(sensor="rf-2", ts=T0))
+    assert live.now_ms is None and live.picture == Picture(None, ())
+    live.ingest(status(ts=T0))  # a tower starts the clock
+    live.ingest(detection("r-1", ts=T0, **RF2))  # the same message again
+    assert live.now_ms == T0 and live.counters.duplicates == 0  # the skipped copy did not claim the msg_id
+
+
+def test_the_step_runs_when_the_clock_enters_a_new_second(live: LiveState) -> None:
+    live.ingest(status(ts=T0 + 300))  # the first line steps at once, stamped on the whole second
+    assert live.picture == Picture(T0, ())
+    live.ingest(detection("n-1", ts=T0 + 400))
+    live.ingest(status(ts=T0 + 900))  # same second: no step
+    assert live.picture == Picture(T0, ())
+    live.ingest(status(ts=T0 + 1200))
+    assert live.picture.at_ms == T0 + 1000 and len(live.picture.objects) == 1
+
+
+def test_a_step_sees_only_what_arrived_before_the_line_that_crossed_the_second(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(detection("n-1", ts=T0 + 1000))  # the step runs first, then the detection is applied
+    assert live.picture == Picture(T0 + 1000, ())
+    assert len(next_step(live)) == 1
+
+
+def test_two_sensors_on_the_same_thing_are_one_object(live: LiveState) -> None:
     live.ingest(detection("n-1", sensor="tower-n", track_id="N-0001"))
-    live.ingest(detection("e-1", sensor="tower-e", track_id="E-0001"))
-    objects = live.objects()
-    assert [o.sensors for o in objects] == [("tower-e",), ("tower-n",)]
-    assert objects[0].id != objects[1].id
+    live.ingest(detection("e-1", sensor="tower-e", track_id="E-0001", bearing_deg=90.0))
+    live.ingest(detection("s-1", sensor="tower-s", track_id="S-0001", cls="vehicle"))
+    person, vehicle = next_step(live)
+    assert (person.id, person.object_class, person.sensors) == ("test-1", "person", ("tower-e", "tower-n"))
+    assert (person.lat, person.lon) == pytest.approx(ON_SITE, abs=1e-9)
+    assert (vehicle.id, vehicle.sensors) == ("test-2", ("tower-s",))
+
+
+def test_fusion_uses_only_tracks_updated_in_the_last_3_s_then_holds(live: LiveState) -> None:
+    live.ingest(detection("n-1", sensor="tower-n", track_id="N-0001", ts=T0))
+    live.ingest(detection("e-1", sensor="tower-e", track_id="E-0001", ts=T0))
+    live.ingest(detection("e-2", sensor="tower-e", track_id="E-0001", ts=T0 + 4000, lat=48.3106))  # 11 m north
+    live.ingest(status(ts=T0 + 5000))  # tower-n is 5 s old, tower-e 1 s
+    [obj] = live.picture.objects
+    assert (obj.lat, obj.sensors, obj.last_seen_ms) == (48.3106, ("tower-e", "tower-n"), T0 + 4000)
+    live.ingest(status(ts=T0 + 8000))  # nothing fresh: the last fused position is held
+    [held] = live.picture.objects
+    assert (held.id, held.lat, held.lon) == (obj.id, obj.lat, obj.lon)
+
+
+def test_last_seen_is_never_ahead_of_the_picture(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(detection("r-1", ts=T0 + 1900, **RF2))
+    [obj] = next_step(live)
+    assert obj.last_seen_ms == T0 and live.picture.at_ms == T0 + 1000
+
+
+def test_an_object_first_seen_late_shows_at_its_own_position(live: LiveState) -> None:
+    live.ingest(status(ts=T0 + 8000))
+    live.ingest(detection("n-1", ts=T0 + 1000, lat=48.3107))  # delivered 7 s late: alive, never fresh
+    [obj] = next_step(live)
+    assert (obj.lat, obj.last_seen_ms) == (48.3107, T0 + 1000)
+    live.ingest(status(ts=T0 + 12_000))
+    assert live.picture.objects == ()
+
+
+def test_a_clock_jump_runs_one_step_and_ends_what_went_silent(live: LiveState) -> None:
+    live.ingest(detection("n-1", ts=T0))
+    [before] = next_step(live)
+    live.ingest(status(ts=T0 + 25_300))  # 25 s in one line, under the 60 s guard
+    assert live.picture == Picture(T0 + 25_000, ()) and live.counters.expired == 1
+    live.ingest(detection("n-2", ts=T0 + 25_400))
+    [after] = next_step(live)
+    assert after.id != before.id
 
 
 def test_a_silent_track_expires(live: LiveState) -> None:
     live.ingest(detection("n-1", ts=T0))
     live.ingest(status(ts=T0 + TIMEOUT_MS))  # silent exactly the timeout: still there
-    assert len(live.objects()) == 1
+    assert len(live.picture.objects) == 1
     live.ingest(status(ts=T0 + TIMEOUT_MS + 1000))
-    assert live.objects() == []
+    assert live.picture.objects == ()
     assert live.counters.expired == 1
 
 
 def test_a_reused_track_id_starts_a_new_object(live: LiveState) -> None:
     # W-0101: a person until ~589 s, silent 51 s, then back 1.3 km away as a vehicle (data-notes #13).
     live.ingest(detection("w-1", sensor="tower-w", track_id="W-0101", ts=T0, cls="person"))
-    [before] = live.objects()
+    [before] = next_step(live)
     live.ingest(detection("w-2", sensor="tower-w", track_id="W-0101", ts=T0 + 51_000, cls="vehicle", lat=48.3010))
-    [after] = live.objects()
+    [after] = next_step(live)
     assert after.id != before.id
     assert (after.object_class, after.lat) == ("vehicle", 48.3010)
     assert live.counters.expired == 1
 
 
-def test_the_store_itself_refuses_to_extend_a_silent_track() -> None:
-    # LiveState sweeps silent tracks about once a second; between two sweeps, update() checks on its own.
-    counters = Counters()
-    store = TrackStore(TIMEOUT_MS, counters)
-    store.update(Detection("tower-w", "w-1", "W-0101", T0, 48.31, 11.91, "person", 0), now_ms=T0)
-    later = T0 + TIMEOUT_MS + 1
-    store.update(Detection("tower-w", "w-2", "W-0101", later, 48.30, 11.91, "vehicle", 0), now_ms=later)
-    [track] = store.tracks()
-    assert (track.object_class, track.id) == ("vehicle", f"tower-w:W-0101:{T0 + TIMEOUT_MS + 1}")
-    assert counters.expired == 1
-
-
 def test_a_new_stream_connection_starts_a_fresh_picture_on_its_first_line(live: LiveState) -> None:
     live.stream_connected()
     live.ingest(detection("n-1", ts=T0 + 60_000))
+    [first] = next_step(live)
     live.stream_disconnected()
-    assert live.connected is False and len(live.objects()) == 1  # the last picture stays until reconnect
+    assert live.connected is False and len(live.picture.objects) == 1  # the last picture stays until reconnect
 
     live.stream_connected()  # e.g. the replay server restarted its recording from the start
-    assert (live.connected, live.connections, live.now_ms) == (True, 2, T0 + 60_000)  # nothing received yet
+    assert (live.connected, live.connections, live.now_ms) == (True, 2, T0 + 61_000)  # nothing received yet
+    assert live.picture.objects == (first,)
     live.ingest(detection("n-1", ts=T0))  # same msg_id, earlier ts: new data on the new connection
-    [obj] = live.objects()
-    assert obj.last_seen_ms == T0 and live.now_ms == T0
-    assert live.counters.lines == 2  # counters are cumulative
+    assert live.picture == Picture(T0, ())
+    [obj] = next_step(live)
+    assert obj.last_seen_ms == T0 and obj.id != first.id
+    assert live.counters.lines == 4  # counters are cumulative
 
 
 def test_a_connection_that_sends_nothing_keeps_the_last_picture(live: LiveState) -> None:
     # The replay server accepts connections after the recording ends and closes them without data.
     live.stream_connected()
     live.ingest(detection("n-1", ts=T0))
+    next_step(live)
     live.stream_disconnected()
     live.stream_connected()
     live.stream_disconnected()
-    assert len(live.objects()) == 1 and live.now_ms == T0
+    assert len(live.picture.objects) == 1 and live.now_ms == T0 + 1000
 
 
 def test_a_detection_older_than_the_timeout_does_not_revive_an_expired_track(live: LiveState) -> None:
     live.ingest(detection("n-1", ts=T0))
     live.ingest(status(ts=T0 + TIMEOUT_MS + 1000))  # swept
     live.ingest(detection("n-2", ts=T0 + 500))  # delivered very late
-    assert live.objects() == []
     assert live.counters.out_of_order == 1
+    assert next_step(live) == ()
 
 
-@pytest.mark.parametrize("line", [status(ts=T0 + 61_000), detection("n-2", ts=T0 + 61_000)])
+@pytest.mark.parametrize(
+    "line",
+    [status(ts=T0 + 61_000), detection("n-2", ts=T0 + 61_000), detection("r-1", ts=T0 + 61_000, **RF2)],
+)
 def test_a_ts_far_ahead_of_the_clock_is_dropped(live: LiveState, line: str) -> None:
     live.ingest(detection("n-1", ts=T0))
     live.ingest(line)  # a broken sensor clock, not a gap: one bad ts must not move the clock
-    assert live.now_ms == T0 and len(live.objects()) == 1
+    assert live.now_ms == T0
     assert live.counters.future_ts == 1
     live.ingest(status(ts=T0 + 60_000))  # up to 60 s ahead is accepted
     assert live.now_ms == T0 + 60_000

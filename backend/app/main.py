@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -41,6 +42,11 @@ async def lifespan(app: FastAPI):
     app.state.live = LiveState(
         site_centre=site_service.centre(app.state.site),
         track_timeout_ms=round(settings.track_timeout_s * 1000),
+        gate_airborne_m=settings.correlation_gate_airborne_m,
+        gate_ground_m=settings.correlation_gate_ground_m,
+        fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
+        untrusted_clock_sensors=settings.untrusted_clock_sensors,
+        id_token=secrets.token_hex(4),  # makes object ids unique across restarts: `<token>-<n>`
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()  # ids of alarms committed but not yet published (see the ticker)

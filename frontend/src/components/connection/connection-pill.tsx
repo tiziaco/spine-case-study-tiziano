@@ -1,0 +1,44 @@
+import type { ConnectionStatus } from "@/lib/api/events"
+import { messages } from "@/lib/messages"
+import { cn } from "@/lib/utils"
+
+export type Connection = "connecting" | "connected" | "unreachable"
+
+// What the header says about this screen's link to the server. The event stream decides: it is the one sign that
+// data reaches the screen, and it reconnects by itself. Before it is tried, a site read that keeps failing already
+// means the server is unreachable (the stream opens only once the site has loaded).
+export function connectionState(stream: ConnectionStatus, siteFailed: boolean): Connection {
+  if (stream === "live") return "connected"
+  if (stream === "reconnecting" || siteFailed) return "unreachable"
+  return "connecting"
+}
+
+const DOT: Record<Connection, string> = {
+  connecting: "border border-muted-foreground",
+  connected: "bg-emerald-500",
+  unreachable: "bg-destructive", // the connection banner's red
+}
+
+// A pill with a dot. Connected, a ring goes out from the dot each time `beatAt` changes (a new picture, about once a
+// second), so the operator sees pictures arriving, not only an open connection. The key remounts the ring, which
+// replays its one-shot animation. No ring under reduced motion: it rests invisible.
+export function ConnectionPill({ state, beatAt }: { state: Connection; beatAt: number | null }) {
+  return (
+    <span
+      aria-live="polite"
+      className={cn(
+        "inline-flex h-5 items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap",
+        state === "unreachable" ? "border-destructive/50 text-destructive" : "border-border",
+        state === "connecting" && "text-muted-foreground",
+      )}
+    >
+      <span className="relative flex size-2" aria-hidden>
+        {state === "connected" && beatAt !== null && (
+          <span key={beatAt} data-beat className="absolute inset-0 rounded-full bg-emerald-500 opacity-0 motion-safe:animate-beat" />
+        )}
+        <span className={cn("relative size-2 rounded-full", DOT[state])} />
+      </span>
+      {messages.status[state]}
+    </span>
+  )
+}

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 
 import { AlarmList } from "@/components/alarms/alarm-list"
 import { ConnectionBanner, useConnectionProblem } from "@/components/connection/connection-banner"
+import { ConnectionPill, connectionState } from "@/components/connection/connection-pill"
 import { SiteMap } from "@/components/map/site-map"
 import { SensorFaults } from "@/components/sensors/sensor-faults"
 import { ReviewBar } from "@/components/timeline/review-bar"
@@ -10,7 +11,6 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
-import { useHealth } from "@/lib/api/health"
 import {
   type PictureObject,
   type SensorHealth,
@@ -34,11 +34,11 @@ const NO_SENSORS: SensorHealth[] = []
 // markers show the sensor states at T, and the sensor block, the alarm list, the banner and the live picture in the
 // cache keep going live.
 export function OperatorScreen() {
-  const health = useHealth()
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
   const problem = useConnectionProblem(stream.status, stream.freshAt)
+  const connection = connectionState(stream.status, site.failureCount > 0)
   const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
   const live = usePicture({ enabled: stream.status !== "connecting" })
   const snapshot = useSnapshot(reviewAtMs)
@@ -52,11 +52,6 @@ export function OperatorScreen() {
   )
   const [name, setName] = useState(() => getOperator() ?? "") // safe: the screen only runs in the browser
   const operator = toOperator(name)
-  const status = health.isPending
-    ? messages.status.checking
-    : health.isSuccess
-      ? messages.status.ok
-      : messages.status.down
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto]">
@@ -79,7 +74,7 @@ export function OperatorScreen() {
             {operator ? messages.operator.recording(operator) : messages.operator.missing}
           </span>
         </div>
-        <span className="text-sm text-muted-foreground">{status}</span>
+        <ConnectionPill state={connection} beatAt={stream.freshAt} />
       </header>
       <main className="grid min-h-0 grid-cols-[1fr_24rem]">
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}

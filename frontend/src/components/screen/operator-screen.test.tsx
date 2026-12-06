@@ -3,14 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
-import { useHealth } from "@/lib/api/health"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { OperatorScreen } from "./operator-screen"
 
 vi.mock("@/lib/api/events")
-vi.mock("@/lib/api/health")
 vi.mock("@/lib/api/site")
 // The pure functions stay real: the screen derives the map's highlight and the timeline's range with them.
 vi.mock("@/lib/api/picture", async (original) => ({
@@ -91,18 +89,18 @@ const booting: SensorHealth = { sensor: "rf-2", state: "booting", since_ms: s(11
 const sensing = (at_ms: number, sensors: SensorHealth[]): Picture => ({ ...frame(at_ms, []), sensors })
 const block = () => screen.queryByRole("heading", { name: /^Sensors/ })
 
-function mockHealth(state: Partial<ReturnType<typeof useHealth>>) {
-  vi.mocked(useHealth).mockReturnValue({ isPending: false, isSuccess: false, ...state } as ReturnType<
-    typeof useHealth
-  >)
-}
-
 function mockSite(state: Partial<ReturnType<typeof useSite>>) {
-  vi.mocked(useSite).mockReturnValue({ isPending: false, isError: false, isSuccess: false, ...state } as ReturnType<typeof useSite>)
+  vi.mocked(useSite).mockReturnValue({
+    isPending: false,
+    isError: false,
+    isSuccess: false,
+    failureCount: 0,
+    ...state,
+  } as ReturnType<typeof useSite>)
 }
 
-function mockStream(status: ReturnType<typeof useEventStream>["status"]) {
-  vi.mocked(useEventStream).mockReturnValue({ status, freshAt: null })
+function mockStream(status: ReturnType<typeof useEventStream>["status"], freshAt: number | null = null) {
+  vi.mocked(useEventStream).mockReturnValue({ status, freshAt })
 }
 
 function mockAlarms(state: Partial<ReturnType<typeof useAlarms>>) {
@@ -115,7 +113,6 @@ function mockPicture(state: Partial<ReturnType<typeof usePicture>>) {
 
 describe("OperatorScreen", () => {
   beforeEach(() => {
-    mockHealth({ isPending: true })
     mockSite({ isPending: true })
     mockStream("connecting")
     mockPicture({})
@@ -256,16 +253,37 @@ describe("OperatorScreen", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
 
-  it("shows the backend as up", () => {
-    mockHealth({ isSuccess: true })
-    render(<OperatorScreen />)
-    expect(screen.getByText(messages.status.ok)).toBeInTheDocument()
-  })
+  describe("connection label", () => {
+    it("says connecting until the stream opens", () => {
+      render(<OperatorScreen />)
+      expect(screen.getByText(messages.status.connecting)).toBeInTheDocument()
+    })
 
-  it("shows the backend as unreachable", () => {
-    mockHealth({ isError: true })
-    render(<OperatorScreen />)
-    expect(screen.getByText(messages.status.down)).toBeInTheDocument()
+    it("says connected, and beats, while the stream is open", () => {
+      mockSite({ isSuccess: true, data: site })
+      mockStream("live", 1)
+      const { container } = render(<OperatorScreen />)
+      expect(screen.getByText(messages.status.connected)).toBeInTheDocument()
+      expect(container.querySelector("[data-beat]")).toBeInTheDocument()
+    })
+
+    it("follows the stream when it drops and comes back, with no reload", () => {
+      mockSite({ isSuccess: true, data: site })
+      mockStream("live")
+      const { rerender } = render(<OperatorScreen />)
+      mockStream("reconnecting")
+      rerender(<OperatorScreen />)
+      expect(screen.getByText(messages.status.unreachable)).toBeInTheDocument()
+      mockStream("live")
+      rerender(<OperatorScreen />)
+      expect(screen.getByText(messages.status.connected)).toBeInTheDocument()
+    })
+
+    it("says unreachable while the site read is failing, before the stream is tried", () => {
+      mockSite({ isPending: true, failureCount: 1 })
+      render(<OperatorScreen />)
+      expect(screen.getByText(messages.status.unreachable)).toBeInTheDocument()
+    })
   })
 
   it("shows a skeleton, not the map, while the site loads", () => {

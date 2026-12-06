@@ -8,9 +8,9 @@ export const messages = {
     generic: "Something went wrong. Please try again.",
   },
   status: {
-    checking: "Checking backend…",
-    ok: "Backend up",
-    down: "Backend unreachable",
+    connecting: "Connecting…",
+    connected: "Connected",
+    unreachable: "Server unreachable",
   },
   map: {
     unavailable: "The site map could not be loaded.",

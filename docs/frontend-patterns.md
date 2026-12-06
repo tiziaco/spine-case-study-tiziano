@@ -28,7 +28,7 @@ frontend/
       map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
       timeline/                # timeline-bar.tsx (the slider), review-bar.tsx (the amber bar in review)
-      connection/              # connection-banner.tsx (useConnectionProblem + the banner)
+      connection/              # connection-banner.tsx (useConnectionProblem + the banner), connection-pill.tsx (header)
       sensors/                 # sensor-faults.tsx: the sensor block
     lib/
       api/                     # the backend client, one module per backend resource
@@ -410,6 +410,13 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
 For an operator, a frozen map that looks live is the worst failure. Live-data problems are shown as a persistent
 banner over the map (`reconnecting`, or stale for N s), never as a toast that disappears. Live queries use
 `meta: { silentError: true }` so the central handler doesn't also toast them.
+
+The header's connection pill says whether the screen is connected: *Connecting…*, *Connected* or *Server
+unreachable*. The event stream's status decides (`connectionState` in `connection-pill.tsx`); before the stream is
+tried, a site read that has failed already counts as unreachable. Not `/api/health`: a one-off read never updates,
+and polling it is a second check that can disagree with the stream. Connected, a green ring goes out from the dot
+once per new picture (each change of `freshAt`), so the operator sees pictures arriving; none under reduced motion.
+Unreachable uses the banner's red.
 
 ### Sensor block
 

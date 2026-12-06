@@ -536,6 +536,8 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 - Live reads (`usePicture`, `useAlarms`) use `retry: retryLive`: they retry until they load, with the default
   backoff (capped at 30 s). Only a reconnect reads them again, and SSE events are dropped while the cache is
   empty, so a read that gave up while the stream stayed up would leave the map or the alarm list empty for good.
+  `useSite` uses it too: the stream opens only once the site has loaded, so a site read that gave up would leave
+  the screen without a map and without a stream until a manual reload.
 - `staleTime: Infinity` matters: with a finite value, Query refetches in the background and can overwrite newer
   SSE data with an older response.
 

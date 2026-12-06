@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 
-import { apiFetch } from "./fetcher"
+import { apiFetch, retryLive } from "./fetcher"
 
 // Mirrors app/schemas/site.py field for field.
 export const OBJECT_CLASSES = ["drone", "person", "vehicle", "bird", "unknown"] as const
@@ -34,9 +34,12 @@ export const siteKeys = {
 }
 
 // Static: loaded once. staleTime is Infinity from the client defaults, so it is never refetched.
+// Retries until it loads, like the live reads: the event stream opens only once the site has loaded, so a read
+// that gave up would leave the screen without a map, and without a stream, until a manual reload.
 export function useSite() {
   return useQuery({
     queryKey: siteKeys.all,
     queryFn: () => apiFetch<Site>("/api/site"),
+    retry: retryLive,
   })
 }

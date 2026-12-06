@@ -24,7 +24,7 @@ export type Health = {
   status: "ok"
   sse_clients: number
   stream: { connected: boolean; connections: number } // the backend's sensor feed, not this page's SSE
-  picture_at_ms: number | null
+  picture_at_ms: number | null // the picture clock itself, not the snapshot's whole-second at_ms
   counters: PipelineCounters
 }
 

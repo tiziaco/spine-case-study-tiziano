@@ -31,5 +31,5 @@ class HealthOut(BaseModel):
     status: Literal["ok"]
     sse_clients: int
     stream: StreamOut
-    picture_at_ms: int | None
+    picture_at_ms: int | None  # the picture clock itself (LiveState.now_ms), not the snapshot's whole-second at_ms
     counters: PipelineCountersOut

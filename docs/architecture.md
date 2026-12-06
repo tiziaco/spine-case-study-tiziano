@@ -86,7 +86,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | GET | `/api/alarms` | Alarm list, each with its ack if any. A closed and acknowledged alarm leaves the list 15 minutes of picture clock after it closed. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |
-| GET | `/api/health` | Sensor feed connection state, picture clock, data-quality counters (one per cleaning rule). |
+| GET | `/api/health` | Sensor feed connection state, picture clock, data-quality counters (one per cleaning rule). The clock is `picture_at_ms`, to the millisecond; the snapshot's `at_ms` is the whole second the picture was built on, so the two differ by up to 1 s. |
 
 SSE events:
 

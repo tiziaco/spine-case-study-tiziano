@@ -185,10 +185,12 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
 
 Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health`.
 
-- **A new connection starts a fresh picture.** `stream_connected()` clears the tracks, the dedup and revision keys
-  and the picture clock (counters stay). The tracks are stale after a gap anyway, and the source may have
-  restarted on another clock: a restarted replay server starts its recording over, and without the reset every
-  message would look late or duplicate and the picture would freeze.
+- **A new connection starts a fresh picture, from its first line.** `stream_connected()` marks a reset; the first
+  line the connection delivers clears the tracks, the dedup and revision keys and the picture clock (counters
+  stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
+  replay server starts its recording over, and without the reset every message would look late or duplicate and
+  the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
+  delivers nothing (the replay server after the recording ends).
 - **`Exception` is caught too.** The pipeline never raises on bad data, so anything else is a bug. Logging it and
   reconnecting keeps a live picture; a dead ingest task would leave the operator a frozen one.
 

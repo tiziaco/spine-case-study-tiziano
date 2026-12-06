@@ -68,17 +68,28 @@ def test_the_store_itself_refuses_to_extend_a_silent_track() -> None:
     assert counters.expired == 1
 
 
-def test_a_new_stream_connection_starts_a_fresh_picture(live: LiveState) -> None:
+def test_a_new_stream_connection_starts_a_fresh_picture_on_its_first_line(live: LiveState) -> None:
     live.stream_connected()
     live.ingest(detection("n-1", ts=T0 + 60_000))
     live.stream_disconnected()
     assert live.connected is False and len(live.objects()) == 1  # the last picture stays until reconnect
 
     live.stream_connected()  # e.g. the replay server restarted its recording from the start
-    assert (live.connected, live.connections, live.now_ms, live.objects()) == (True, 2, None, [])
+    assert (live.connected, live.connections, live.now_ms) == (True, 2, T0 + 60_000)  # nothing received yet
     live.ingest(detection("n-1", ts=T0))  # same msg_id, earlier ts: new data on the new connection
-    assert len(live.objects()) == 1 and live.now_ms == T0
+    [obj] = live.objects()
+    assert obj.last_seen_ms == T0 and live.now_ms == T0
     assert live.counters.lines == 2  # counters are cumulative
+
+
+def test_a_connection_that_sends_nothing_keeps_the_last_picture(live: LiveState) -> None:
+    # The replay server accepts connections after the recording ends and closes them without data.
+    live.stream_connected()
+    live.ingest(detection("n-1", ts=T0))
+    live.stream_disconnected()
+    live.stream_connected()
+    live.stream_disconnected()
+    assert len(live.objects()) == 1 and live.now_ms == T0
 
 
 def test_a_detection_older_than_the_timeout_does_not_revive_an_expired_track(live: LiveState) -> None:

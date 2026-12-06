@@ -39,6 +39,7 @@ class LiveState:
         self._cleaner = Cleaner(site_centre, self.counters)
         self._tracks = TrackStore(track_timeout_ms, self.counters)
         self._expired_at_ms: EpochMs = 0
+        self._reset_pending = False
 
     # Mutations: the ingest task only.
 
@@ -46,6 +47,8 @@ class LiveState:
         """Process one feed line. Never raises on bad data: counts, repairs or skips."""
         if not line.strip():
             return
+        if self._reset_pending:
+            self._reset()
         self.counters.lines += 1
         raw = parse_line(line)
         if raw is None:
@@ -68,18 +71,24 @@ class LiveState:
         self._tracks.update(detection, now_ms)
 
     def stream_connected(self) -> None:
-        """A new connection starts a fresh picture. What was sent while away is gone (the feed is live), the
-        tracks it would have updated are stale, and the source may have restarted on another clock: a
-        restarted replay server starts its recording over, and every message would look late or duplicate."""
+        """A new connection starts a fresh picture, from its first line. What was sent while away is gone (the
+        feed is live), the tracks it would have updated are stale, and the source may have restarted on another
+        clock: a restarted replay server starts its recording over, and every message would look late or
+        duplicate. Until a line arrives the last picture stays: the replay server accepts connections after the
+        recording ends and closes them without data, and each retry must not wipe the map."""
         self.connected = True
         self.connections += 1
+        self._reset_pending = True
+
+    def stream_disconnected(self) -> None:
+        self.connected = False
+
+    def _reset(self) -> None:
+        self._reset_pending = False
         self.now_ms = None
         self._expired_at_ms = 0
         self._cleaner.clear()
         self._tracks.clear()
-
-    def stream_disconnected(self) -> None:
-        self.connected = False
 
     def _advance(self, ts: EpochMs) -> EpochMs:
         if self.now_ms is None or ts > self.now_ms:

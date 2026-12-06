@@ -38,7 +38,7 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 
 | # | Stage | Responsibility | Handles |
 |---|---|---|---|
-| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock). | — |
+| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock) from its first line, so one that sends nothing keeps the last picture. | — |
 | 2 | **Parse** | JSON decode; skip and count bad lines. Route `status` vs `detection`. | #1 |
 | 3 | **Validate / normalise** | Drop rows without a valid position; swap `lat`/`lon` back when that puts the point on site (within 10 km of the sensors' mean position); convert `ts` to integer ms. | #2, #3, #4 |
 | 4 | **Dedup** | Keep the first *valid* copy per `msg_id` (validation runs first). Bounded by a TTL. | #5 |

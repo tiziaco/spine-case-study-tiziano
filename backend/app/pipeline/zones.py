@@ -68,5 +68,6 @@ def _build_zone(feature: dict) -> Zone:
 
 
 def _project(geometry: Polygon, transformer: Transformer) -> Polygon:
-    # interleaved=False: pyproj gets all x and all y as two arrays, one call per geometry.
-    return shapely.transform(geometry, transformer.transform, interleaved=False)
+    # interleaved=False: pyproj gets all x and all y as two arrays, one call per geometry. The types-shapely stub
+    # types every transformation as f(coords) -> coords, even with interleaved=False, where shapely calls f(x, y).
+    return shapely.transform(geometry, transformer.transform, interleaved=False)  # pyright: ignore[reportCallIssue, reportArgumentType]

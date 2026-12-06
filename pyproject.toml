@@ -13,3 +13,10 @@ dev = [
     "pyproj>=3.8.0",
     "shapely>=2.2.0",
 ]
+
+# Editor type checking (Pyright / Pylance) from the repo root: this root project is only the profiling
+# notebook, so point the checker at the app's own venv and treat backend/ as the import root for `app.*`.
+[tool.pyright]
+venvPath = "backend"
+venv = ".venv"
+executionEnvironments = [{ root = "backend" }]

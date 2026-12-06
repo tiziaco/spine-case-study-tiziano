@@ -85,7 +85,8 @@ class LiveState:
             return
         now_ms = self._advance(detection.sensor, detection.ts)
         if now_ms is None:  # an untrusted sensor before the clock started: skipped before dedup, so a later copy
-            return  # of the same message is still used
+            self.counters.no_clock += 1  # of the same message is still used
+            return
         if not self._cleaner.is_first_valid_copy(detection, now_ms):
             return
         if not self._cleaner.is_latest_revision(detection, now_ms):

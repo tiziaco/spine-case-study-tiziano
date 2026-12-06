@@ -18,6 +18,7 @@ class PipelineCountersOut(BaseModel):
     superseded: int
     out_of_order: int
     future_ts: int
+    no_clock: int
     expired: int
 
 

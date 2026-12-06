@@ -40,6 +40,7 @@ def test_an_untrusted_first_line_is_skipped(live: LiveState) -> None:
     live.ingest(detection("r-1", ts=T0, **RF2))  # no clock yet, and rf-2 cannot start it
     live.ingest(status(sensor="rf-2", ts=T0))
     assert live.now_ms is None and live.picture == Picture(None, ())
+    assert live.counters.no_clock == 1  # the detection; a heartbeat carries nothing to skip
     live.ingest(status(ts=T0))  # a tower starts the clock
     live.ingest(detection("r-1", ts=T0, **RF2))  # the same message again
     assert live.now_ms == T0 and live.counters.duplicates == 0  # the skipped copy did not claim the msg_id

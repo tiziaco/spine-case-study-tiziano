@@ -74,6 +74,7 @@ def test_counters_match_the_clean_set_table(replayed: Replayed) -> None:
     assert c.detections - c.invalid - c.duplicates == 59_706  # first valid copy of each msg_id (#5)
     assert c.detections - c.invalid - c.duplicates - c.superseded == 59_704  # highest rev (#6)
     assert c.off_site == 0
+    assert c.no_clock == 0  # a tower's heartbeat starts the clock before rf-2 sends anything
     assert c.ts_seconds == 825  # rf-2 after its reboot (#2)
 
 

@@ -16,6 +16,7 @@ export type PipelineCounters = {
   superseded: number
   out_of_order: number
   future_ts: number
+  no_clock: number
   expired: number
 }
 

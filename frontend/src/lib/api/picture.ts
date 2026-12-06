@@ -13,9 +13,17 @@ export type PictureObject = {
   last_seen_ms: number // picture-clock time of its latest detection; never after at_ms
 }
 
+export type SensorHealth = {
+  sensor: string
+  state: "ok" | "booting" | "silent"
+  since_ms: number // picture clock: when the sensor entered this state
+}
+
 export type Picture = {
-  at_ms: number | null // the whole second of the picture clock this picture was built on; null before the first one
+  at_ms: number | null // the whole second of the picture clock this picture was built on; null when there is none
+  oldest_at_ms: number | null // the oldest saved picture: the left end of the timeline; null when none is saved
   objects: PictureObject[]
+  sensors: SensorHealth[] // empty until sensor states are built
 }
 
 export const pictureKeys = {

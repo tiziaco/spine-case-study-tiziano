@@ -29,22 +29,28 @@ const open: Alarm = {
   lon: 11.91,
   ack: null,
 }
+const picture = (at_ms: number | null, objects: PictureObject[]): Picture => ({
+  at_ms,
+  oldest_at_ms: null,
+  objects,
+  sensors: [],
+})
 const ack: Ack = { operator: "Tiziano", acked_at: "2026-10-25T00:53:02Z", acked_at_ms: 5000 }
 
 describe("applyEvent: tracks", () => {
   it("replaces the live picture's clock and objects", () => {
     const client = new QueryClient()
-    client.setQueryData<Picture>(pictureKeys.live, { at_ms: 1000, objects: [drone] })
+    client.setQueryData<Picture>(pictureKeys.live, picture(1000, [drone]))
     const moved = { ...drone, lat: 48.32, last_seen_ms: 2000 }
 
-    applyEvent(client, { type: "tracks", data: { at_ms: 2000, objects: [moved] } })
+    applyEvent(client, { type: "tracks", data: picture(2000, [moved]) })
 
-    expect(client.getQueryData(pictureKeys.live)).toEqual({ at_ms: 2000, objects: [moved] })
+    expect(client.getQueryData(pictureKeys.live)).toEqual(picture(2000, [moved]))
   })
 
   it("leaves the cache empty until the snapshot has loaded", () => {
     const client = new QueryClient()
-    applyEvent(client, { type: "tracks", data: { at_ms: 2000, objects: [drone] } })
+    applyEvent(client, { type: "tracks", data: picture(2000, [drone]) })
     expect(client.getQueryData(pictureKeys.live)).toBeUndefined()
   })
 })
@@ -110,7 +116,7 @@ describe("useEventStream", () => {
   })
 
   it("re-reads the snapshot and the alarms on every open, and writes events into the cache", () => {
-    client.setQueryData<Picture>(pictureKeys.live, { at_ms: 1000, objects: [] })
+    client.setQueryData<Picture>(pictureKeys.live, picture(1000, []))
     client.setQueryData<Alarm[]>(alarmKeys.list, [])
     const invalidate = vi.spyOn(client, "invalidateQueries")
     const { result } = renderHook(() => useEventStream({ enabled: true }), { wrapper })
@@ -122,8 +128,8 @@ describe("useEventStream", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: pictureKeys.live })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: alarmKeys.all })
 
-    act(() => source.emit("tracks", { at_ms: 2000, objects: [drone] }))
-    expect(client.getQueryData(pictureKeys.live)).toEqual({ at_ms: 2000, objects: [drone] })
+    act(() => source.emit("tracks", picture(2000, [drone])))
+    expect(client.getQueryData(pictureKeys.live)).toEqual(picture(2000, [drone]))
     act(() => source.emit("alarm", open))
     expect(client.getQueryData(alarmKeys.list)).toEqual([open])
 
@@ -141,11 +147,11 @@ describe("useEventStream", () => {
     expect(result.current.freshAt).toBe(10_000)
 
     vi.setSystemTime(11_000)
-    act(() => source.emit("tracks", { at_ms: 2000, objects: [] }))
+    act(() => source.emit("tracks", picture(2000, [])))
     expect(result.current.freshAt).toBe(11_000)
 
     vi.setSystemTime(12_000)
-    act(() => source.emit("tracks", { at_ms: 2000, objects: [] })) // connected, but the clock stood still
+    act(() => source.emit("tracks", picture(2000, []))) // connected, but the clock stood still
     expect(result.current.freshAt).toBe(11_000)
   })
 

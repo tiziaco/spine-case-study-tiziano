@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 from app.schemas.site import ObjectClass
@@ -12,8 +14,17 @@ class PictureObjectOut(BaseModel):
     last_seen_ms: int  # picture-clock time of its latest detection, epoch ms; never after at_ms
 
 
-class PictureOut(BaseModel):
-    """The live picture: GET /api/snapshot, and the payload of the 1 Hz `tracks` SSE event."""
+class SensorHealthOut(BaseModel):
+    sensor: str
+    state: Literal["ok", "booting", "silent"]
+    since_ms: int  # picture clock: when the sensor entered this state
 
-    at_ms: int | None  # the whole second of the picture clock the picture was built on; null before the first
+
+class PictureOut(BaseModel):
+    """A picture: the live one (GET /api/snapshot, the 1 Hz `tracks` SSE event), or the saved one at T
+    (GET /api/snapshot?at=)."""
+
+    at_ms: int | None  # the whole second of the picture clock the picture was built on; null when there is none
+    oldest_at_ms: int | None  # the oldest saved picture: the left end of the timeline; null when none is saved
     objects: list[PictureObjectOut]
+    sensors: list[SensorHealthOut]  # empty until sensor states are built

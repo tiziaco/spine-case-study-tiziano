@@ -12,7 +12,7 @@ from app.db.session import transaction
 from app.runtime.broadcaster import Broadcaster
 from app.runtime.ticker import tick
 from app.services.alarms import alarm_service
-from tests.lines import T0, YARD, detection, live_state, open_alarm
+from tests.lines import T0, YARD, detection, live_state, open_alarm, status
 
 
 @pytest.fixture
@@ -137,3 +137,11 @@ async def test_an_ack_added_through_a_reference_taken_before_a_tick_is_still_pub
     await tick(state)
     [(_, alarm), _] = events(queue)
     assert alarm["ack"]["operator"] == "Tiziano"
+
+
+async def test_the_tracks_event_carries_the_oldest_save_and_the_sensors(state: State) -> None:
+    queue = state.broadcaster.subscribe()
+    state.live.ingest(status(ts=T0))
+    state.live.ingest(status(ts=T0 + 1000))
+    await tick(state)
+    assert events(queue) == [("tracks", {"at_ms": T0 + 1000, "oldest_at_ms": T0, "objects": [], "sensors": []})]

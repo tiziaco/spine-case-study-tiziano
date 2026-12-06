@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
-import { type PictureObject, usePicture } from "@/lib/api/picture"
+import { type Picture, type PictureObject, usePicture } from "@/lib/api/picture"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { OperatorScreen } from "./operator-screen"
@@ -29,6 +29,12 @@ vi.mock("@/components/map/site-map", () => ({
 }))
 
 const site: Site = { timezone: "Europe/Berlin", zones: [], sensors: [] }
+const picture = (at_ms: number | null, objects: PictureObject[]): Picture => ({
+  at_ms,
+  oldest_at_ms: null,
+  objects,
+  sensors: [],
+})
 
 function mockHealth(state: Partial<ReturnType<typeof useHealth>>) {
   vi.mocked(useHealth).mockReturnValue({ isPending: false, isSuccess: false, ...state } as ReturnType<
@@ -104,7 +110,7 @@ describe("OperatorScreen", () => {
     mockSite({ isSuccess: true, data: site })
     mockStream("live")
     const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
-    mockPicture({ isPending: false, data: { at_ms: 0, objects: [drone] } })
+    mockPicture({ isPending: false, data: picture(0, [drone]) })
     render(<OperatorScreen />)
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 objects")
   })
@@ -142,7 +148,7 @@ describe("OperatorScreen", () => {
       lon: 0,
       ack: null,
     }
-    mockPicture({ isPending: false, data: { at_ms: 0, objects: [drone] } })
+    mockPicture({ isPending: false, data: picture(0, [drone]) })
     mockAlarms({ isPending: false, data: [alarm] })
     render(<OperatorScreen />)
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 alarmed")

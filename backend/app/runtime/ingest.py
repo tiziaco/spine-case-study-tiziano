@@ -29,14 +29,19 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
                     logger.info("stream_connected", extra={"url": settings.stream_url})
                     async for line in response.aiter_lines():
                         backoff = 1.0  # reset on data, not on connect (see backend-patterns.md)
-                        live.ingest(line)
+                        try:
+                            live.ingest(line)
+                        except Exception:
+                            # A bug, not bad data (the pipeline never raises on that). Log it loudly, skip the
+                            # line and keep reading: a reconnect would lose the picture and what is sent meanwhile.
+                            logger.exception("ingest_failed")
                 logger.warning("stream_ended")  # the server closed it: stopped, or the recording is over
             except httpx.HTTPError as e:
                 logger.warning("stream_disconnected", extra={"error": type(e).__name__})
             except Exception:
-                # A bug, not bad data (the pipeline never raises on that). Log it loudly and keep reading:
-                # an ingest task that dies leaves the operator a frozen picture.
-                logger.exception("ingest_failed")
+                # Anything else is a bug outside the pipeline. Reconnect: an ingest task that dies leaves the
+                # operator a frozen picture.
+                logger.exception("stream_failed")
             live.stream_disconnected()
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, MAX_BACKOFF_S)

@@ -172,12 +172,15 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
                     live.stream_connected()
                     async for line in response.aiter_lines():
                         backoff = 1.0        # reset on data, not on connect
-                        live.ingest(line)
+                        try:
+                            live.ingest(line)
+                        except Exception:
+                            logger.exception("ingest_failed")   # a bug, not bad data: skip the line, keep reading
                 logger.warning("stream_ended")
             except httpx.HTTPError as e:
                 logger.warning("stream_disconnected", extra={"error": type(e).__name__})
             except Exception:
-                logger.exception("ingest_failed")   # a bug, not bad data: log it, keep reading
+                logger.exception("stream_failed")   # a bug outside the pipeline: reconnect
             live.stream_disconnected()
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
@@ -191,8 +194,10 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
-- **`Exception` is caught too.** The pipeline never raises on bad data, so anything else is a bug. Logging it and
-  reconnecting keeps a live picture; a dead ingest task would leave the operator a frozen one.
+- **`Exception` is caught too, per line.** The pipeline never raises on bad data, so anything else is a bug. The
+  line is logged and skipped and reading goes on: a reconnect would reset the picture and lose what is sent
+  meanwhile. The outer handler catches bugs outside the pipeline and reconnects; a dead ingest task would leave
+  the operator a frozen picture.
 
 The backoff resets when a line arrives. A feed that accepts the connection and closes it without sending data
 keeps backing off up to 30 s. The replay server does exactly that once the recording has ended; resetting on

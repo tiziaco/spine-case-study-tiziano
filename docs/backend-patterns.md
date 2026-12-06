@@ -198,7 +198,7 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
 
 - **A new connection starts a fresh picture, from its first line.** `stream_connected()` marks a reset; the first
   line the connection delivers clears the tracks, the dedup and revision keys and the picture clock (counters
-  stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
+  and the saved pictures stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
@@ -616,8 +616,8 @@ pytest + pytest-asyncio.
   (zone, class, opened time within a tolerance, close reason): seven close as `left`, the 538 s person as `lost`.
   Assert none for the hovering drone, the grazing drone, or any `unknown`, `bird` or `vehicle`.
 - **Constructed input**, for cases the recording does not contain: two intruders in one zone; one object in two
-  zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; a drone with
-  no RF; the only sensor on an intruder going silent; a restart with an alarm open.
+  zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; an object that leaves
+  and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent; a restart with an alarm open.
 - **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`, and `LiveState`
   built in a fixture from a slice of the replay. Call routes with `httpx.AsyncClient(transport=ASGITransport(app))`.
 

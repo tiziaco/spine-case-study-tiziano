@@ -404,6 +404,8 @@ const picture = usePicture(reviewAtMs)
 - `isPlaceholderData` from `usePicture` drives a small "loading" hint on the timeline while the next frame loads.
 - A snapshot never changes once saved: it is what the system knew at that second, and late data does not
   rewrite it. That is why past snapshots are cached for good.
+- A snapshot carries its own `at_ms`. After a gap in the sensor feed it can be older than `T`, and the timeline
+  shows the snapshot's time.
 - In review, `alarm_ids` marks an object as alarmed at `T`. That alarm is drawn as acknowledged only when
   `ack.acked_at_ms ≤ T`.
 

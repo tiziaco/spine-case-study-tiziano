@@ -50,7 +50,7 @@ class Counters:
     ts_seconds: int = 0  # #2 ts converted from seconds to ms (detections and heartbeats)
     swapped: int = 0  # #4 lat/lon swapped back
     duplicates: int = 0  # #5 msg_id already seen
-    superseded: int = 0  # #6 a lower rev lost to a higher one for the same (sensor, track, ts)
+    superseded: int = 0  # #6 (sensor, track, ts) seen again: a lower or equal rev dropped, or replaced by a higher
     out_of_order: int = 0  # #9 older than the track's latest position: not applied to the live picture
     expired: int = 0  # #13 tracks dropped after being silent too long
 
@@ -110,7 +110,7 @@ class Cleaner:
         self._counters.detections += 1
         sensor, msg_id, track_id = raw.get("sensor"), raw.get("msg_id"), raw.get("track_id")
         object_class, rev = raw.get("class"), raw.get("rev", 0)  # RF detections carry no rev
-        ts = self._ts(raw.get("ts"))
+        ts = normalise_ts(raw.get("ts"))
         if not (
             _is_text(sensor)
             and _is_text(msg_id)
@@ -126,23 +126,19 @@ class Cleaner:
         if position is None:
             return None
         lat, lon = position
-        return Detection(sensor, msg_id, track_id, ts, lat, lon, object_class, rev)
+        ts_ms, converted = ts
+        self._counters.ts_seconds += converted  # counted once the row is kept: a repair actually applied
+        return Detection(sensor, msg_id, track_id, ts_ms, lat, lon, object_class, rev)
 
     def status(self, raw: dict) -> Status | None:
-        sensor, state, ts = raw.get("sensor"), raw.get("state"), self._ts(raw.get("ts"))
+        sensor, state, ts = raw.get("sensor"), raw.get("state"), normalise_ts(raw.get("ts"))
         if not (_is_text(sensor) and _is_text(state) and ts is not None):
             self._counters.invalid += 1
             return None
+        ts_ms, converted = ts
         self._counters.statuses += 1
-        return Status(sensor, ts, state)
-
-    def _ts(self, value: object) -> EpochMs | None:
-        result = normalise_ts(value)
-        if result is None:
-            return None
-        ts, converted = result
         self._counters.ts_seconds += converted
-        return ts
+        return Status(sensor, ts_ms, state)
 
     def _position(self, lat: object, lon: object) -> LatLon | None:
         if not (_is_number(lat) and _is_number(lon) and abs(lat) <= 90 and abs(lon) <= 180):

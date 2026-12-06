@@ -62,6 +62,12 @@ def test_float_seconds_become_integer_ms(live: LiveState) -> None:  # 2
     assert live.counters.ts_seconds == 2
 
 
+def test_a_dropped_row_does_not_count_as_a_seconds_repair(live: LiveState) -> None:  # 2
+    live.ingest(detection(sensor="rf-2", ts=1_792_889_857.512, cls="drone", lat=None))
+    live.ingest(status(sensor="rf-2", ts=1_792_889_858.0, state=""))
+    assert (live.counters.invalid, live.counters.ts_seconds) == (2, 0)
+
+
 @pytest.mark.parametrize(
     "line",
     [

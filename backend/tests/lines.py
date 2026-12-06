@@ -13,6 +13,10 @@ SITE_CENTRE = (48.3110, 11.9185)  # near restricted-core
 ON_SITE = (48.3105, 11.9180)  # (lat, lon)
 TIMEOUT_MS = 10_000
 
+# The alarm table as `main` made it, before close_reason and sensors
+OLD_ALARM_TABLE = """CREATE TABLE alarm (id VARCHAR PRIMARY KEY, zone_id VARCHAR, object_id VARCHAR,
+    object_class VARCHAR, opened_at_ms INTEGER, last_seen_at_ms INTEGER, closed_at_ms INTEGER, lat FLOAT, lon FLOAT)"""
+
 # The accuracy fields every tower line in the recording carries. An RF line has `pos_sigma_m` instead.
 TOWER_ACCURACY = {"bearing_deg": 0.0, "range_m": 500.0, "range_sigma_m": 5.0, "bearing_sigma_deg": 0.5}
 
@@ -92,3 +96,21 @@ def open_alarm(live: LiveState) -> AlarmChange:
         live.ingest(detection(f"n-{s}", ts=T0 + s * 1000))
     [change] = live.pending_alarm_changes()
     return change
+
+
+def alarm_change(**overrides: object) -> AlarmChange:
+    """An open alarm on a person in the yard, as the pipeline would queue it."""
+    defaults: dict = dict(
+        alarm_id="test-a1",
+        zone_id="yard",
+        object_id="test-1",
+        object_class="person",
+        opened_at_ms=T0 + 1000,
+        last_seen_at_ms=T0 + 2000,
+        closed_at_ms=None,
+        close_reason=None,
+        sensors=("tower-n",),
+        lat=ON_SITE[0],
+        lon=ON_SITE[1],
+    )
+    return AlarmChange(**(defaults | overrides))

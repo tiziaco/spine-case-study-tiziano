@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey
+from sqlalchemy import JSON, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -16,6 +16,8 @@ class Alarm(Base):
     opened_at_ms: Mapped[int]  # sensor time (epoch ms)
     last_seen_at_ms: Mapped[int]
     closed_at_ms: Mapped[int | None]
+    close_reason: Mapped[str | None]  # left / lost / interrupted
+    sensors: Mapped[list[str]] = mapped_column(JSON)  # every sensor that saw the object during the stay
     lat: Mapped[float]
     lon: Mapped[float]
     ack: Mapped["Ack | None"] = relationship(lazy="joined")  # always loaded with the alarm

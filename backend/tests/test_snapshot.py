@@ -4,9 +4,10 @@ import httpx
 import pytest
 
 from app.main import app
-from tests.lines import T0, detection, status
+from tests.lines import SENSORS, T0, detection, status
 
 EMPTY = {"at_ms": None, "oldest_at_ms": None, "objects": [], "sensors": []}
+OK_SINCE_T0 = [{"sensor": sensor, "state": "ok", "since_ms": T0} for sensor in SENSORS]
 
 
 async def test_snapshot_is_empty_before_any_data(client: httpx.AsyncClient) -> None:
@@ -36,7 +37,7 @@ async def test_snapshot_returns_the_live_picture(client: httpx.AsyncClient) -> N
                 "last_seen_ms": T0,
             }
         ],
-        "sensors": [],
+        "sensors": OK_SINCE_T0,
     }
 
 
@@ -51,7 +52,7 @@ async def test_at_returns_the_saved_picture_at_or_before_it(client: httpx.AsyncC
         assert response.status_code == 200
         return response.json()
 
-    assert await at(T0) == {"at_ms": T0, "oldest_at_ms": T0, "objects": [], "sensors": []}
+    assert await at(T0) == {"at_ms": T0, "oldest_at_ms": T0, "objects": [], "sensors": OK_SINCE_T0}
     assert (await at(T0 + 4999))["at_ms"] == T0  # between two saves: the earlier one
     at_5_s = await at(T0 + 5000)
     assert (at_5_s["at_ms"], len(at_5_s["objects"])) == (T0 + 5000, 1)

@@ -17,6 +17,7 @@ export type PipelineCounters = {
   out_of_order: number
   future_ts: number
   no_clock: number
+  unknown_sensor: number
   expired: number
   alarm_changes_rejected: number // alarm changes the database refused for good: dropped (runtime/ticker.py)
 }

@@ -27,4 +27,4 @@ class PictureOut(BaseModel):
     at_ms: int | None  # the whole second of the picture clock the picture was built on; null when there is none
     oldest_at_ms: int | None  # the oldest saved picture: the left end of the timeline; null when none is saved
     objects: list[PictureObjectOut]
-    sensors: list[SensorHealthOut]  # empty until sensor states are built
+    sensors: list[SensorHealthOut]  # one per sensor in sensors.json; empty when there is no picture

@@ -71,6 +71,8 @@ async def lifespan(app: FastAPI):
         alarm_open_checks=settings.alarm_open_checks,
         alarm_close_checks=settings.alarm_close_checks,
         pictures_kept=settings.history_window_s,  # one picture per second: the window in seconds
+        sensors=[sensor.id for sensor in app.state.site.sensors],
+        sensor_silent_ms=round(settings.sensor_silent_s * 1000),
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()  # ids of alarms committed but not yet published (see the ticker)

@@ -1,9 +1,24 @@
 """LiveState: ordering within a track (#9), expiry and track ID reuse (#13), the clock, the step, reconnects."""
 
+import json
+
 import pytest
 
+from app.pipeline.health import SensorHealth
 from app.pipeline.live import LiveState, Picture
-from tests.lines import ON_SITE, T0, TIMEOUT_MS, YARD, detection, live_state, next_step, open_alarm, status
+from tests.lines import (
+    ON_SITE,
+    T0,
+    TIMEOUT_MS,
+    YARD,
+    all_ok,
+    detection,
+    live_state,
+    next_step,
+    open_alarm,
+    sensor_state,
+    status,
+)
 
 RF2 = dict(sensor="rf-2", track_id="RF-2-1", cls="drone", pos_sigma_m=8.0)
 
@@ -48,10 +63,10 @@ def test_an_untrusted_first_line_is_skipped(live: LiveState) -> None:
 
 def test_the_step_runs_when_the_clock_enters_a_new_second(live: LiveState) -> None:
     live.ingest(status(ts=T0 + 300))  # the first line steps at once, stamped on the whole second
-    assert live.picture == Picture(T0, ())
+    assert (live.picture.at_ms, live.picture.objects) == (T0, ())
     live.ingest(detection("n-1", ts=T0 + 400))
     live.ingest(status(ts=T0 + 900))  # same second: no step
-    assert live.picture == Picture(T0, ())
+    assert (live.picture.at_ms, live.picture.objects) == (T0, ())
     live.ingest(status(ts=T0 + 1200))
     assert live.picture.at_ms == T0 + 1000 and len(live.picture.objects) == 1
 
@@ -59,7 +74,7 @@ def test_the_step_runs_when_the_clock_enters_a_new_second(live: LiveState) -> No
 def test_a_step_sees_only_what_arrived_before_the_line_that_crossed_the_second(live: LiveState) -> None:
     live.ingest(status(ts=T0))
     live.ingest(detection("n-1", ts=T0 + 1000))  # the step runs first, then the detection is applied
-    assert live.picture == Picture(T0 + 1000, ())
+    assert (live.picture.at_ms, live.picture.objects) == (T0 + 1000, ())
     assert len(next_step(live)) == 1
 
 
@@ -105,7 +120,7 @@ def test_a_clock_jump_runs_one_step_and_ends_what_went_silent(live: LiveState) -
     live.ingest(detection("n-1", ts=T0))
     [before] = next_step(live)
     live.ingest(status(ts=T0 + 25_300))  # 25 s in one line, under the 60 s guard
-    assert live.picture == Picture(T0 + 25_000, ()) and live.counters.expired == 1
+    assert (live.picture.at_ms, live.picture.objects) == (T0 + 25_000, ()) and live.counters.expired == 1
     live.ingest(detection("n-2", ts=T0 + 25_400))
     [after] = next_step(live)
     assert after.id != before.id
@@ -142,7 +157,7 @@ def test_a_new_stream_connection_starts_a_fresh_picture_on_its_first_line(live: 
     assert (live.connected, live.connections, live.now_ms) == (True, 2, T0 + 61_000)  # nothing received yet
     assert live.picture.objects == (first,)
     live.ingest(detection("n-1", ts=T0))  # same msg_id, earlier ts: new data on the new connection
-    assert live.picture == Picture(T0, ())
+    assert (live.picture.at_ms, live.picture.objects) == (T0, ())
     [obj] = next_step(live)
     assert obj.last_seen_ms == T0 and obj.id != first.id
     assert live.counters.lines == 4  # counters are cumulative
@@ -191,7 +206,8 @@ def test_the_clock_starts_when_two_trusted_sensors_agree(quorum: LiveState) -> N
     quorum.ingest(status(sensor="rf-2", ts=T0 + 400))  # an untrusted clock does not count
     assert quorum.now_ms is None
     quorum.ingest(status(sensor="tower-e", ts=T0))
-    assert quorum.now_ms == T0 + 300 and quorum.picture == Picture(T0, ())  # the later of the two; the step runs
+    # the later of the two; the step runs
+    assert quorum.now_ms == T0 + 300 and (quorum.picture.at_ms, quorum.picture.objects) == (T0, ())
     assert quorum.saved_at(T0) is quorum.picture
 
 
@@ -324,7 +340,7 @@ def test_a_feed_reconnect_keeps_the_saved_pictures(live: LiveState) -> None:
     live.stream_disconnected()
     live.stream_connected()
     live.ingest(status(ts=T0 + 30_000))  # the first line resets the live picture, then steps at 30 s
-    assert live.picture == Picture(T0 + 30_000, ())
+    assert (live.picture.at_ms, live.picture.objects) == (T0 + 30_000, ())
     assert live.saved_at(T0 + 15_000) is before and before.at_ms == T0 + 1000  # in the gap: the last one before it
     assert live.oldest_at_ms == T0 and live.saved_at(T0 + 30_000) is live.picture
 
@@ -337,7 +353,183 @@ def test_a_reconnect_into_a_second_already_saved_adds_no_save(live: LiveState, f
     live.stream_disconnected()
     live.stream_connected()
     live.ingest(status(ts=first_ts))
-    assert live.picture == Picture(first_ts - first_ts % 1000, ())  # the live picture starts over
+    # the live picture starts over
+    assert (live.picture.at_ms, live.picture.objects) == (first_ts - first_ts % 1000, ())
     assert live.saved_at(T0 + 1000) is before  # the save does not
     live.ingest(status(ts=T0 + 2000))
     assert live.saved_at(T0 + 2000) is live.picture  # saving goes on with the next new second
+
+
+# Sensor states
+
+
+def test_every_sensor_is_ok_since_the_clock_started(live: LiveState) -> None:
+    live.ingest(status(ts=T0 + 300))
+    assert live.picture.at_ms == T0 and live.picture.sensors == all_ok(T0 + 300)
+
+
+def test_a_sensor_that_never_sends_is_silent_5_s_after_the_start(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    for _ in range(4):
+        next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0)  # 4 s
+    next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "silent", T0)
+
+
+def test_a_sensor_that_keeps_sending_stays_ok(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    for _ in range(6):
+        next_step(live)
+    assert sensor_state(live.picture, "tower-n") == SensorHealth("tower-n", "ok", T0)
+
+
+def test_a_booting_heartbeat_then_an_ok_one(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(status(sensor="tower-e", ts=T0 + 200, state="booting"))
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0)  # no step yet
+    next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "booting", T0 + 1000)
+    live.ingest(status(sensor="tower-e", ts=T0 + 1200, state="ok"))
+    next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0 + 2000)
+
+
+def test_a_silent_sensor_that_sends_a_detection_is_ok_again(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    for _ in range(5):
+        next_step(live)
+    live.ingest(detection("e-1", sensor="tower-e", track_id="E-0001", ts=T0 + 5200))
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "silent", T0)  # until the next step
+    next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0 + 6000)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        detection("e-1", sensor="tower-e", track_id="E-0001", ts=T0 + 100),  # a duplicate of the first line
+        detection("e-2", sensor="tower-e", track_id="E-0001", ts=T0 + 4500, lat=None),  # no position
+        status(sensor="tower-e", ts=T0 + 100_000),  # more than 60 s ahead
+        json.dumps({"type": "status", "sensor": "tower-e", "ts": T0 + 4500}),  # a heartbeat with no state
+        json.dumps({"type": "status", "sensor": "tower-e", "ts": T0 + 4500, "state": 7}),
+    ],
+)
+def test_a_line_that_is_not_kept_still_counts_as_a_message(live: LiveState, line: str) -> None:
+    live.ingest(detection("e-1", sensor="tower-e", track_id="E-0001", ts=T0 + 100))
+    live.ingest(status(ts=T0 + 4500))
+    live.ingest(line)  # heard at 4.5 s
+    live.ingest(status(ts=T0 + 9000))  # without it tower-e was last heard at 0.1 s: silent
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "ok", T0 + 100)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        json.dumps({"type": "status", "sensor": "tower-e", "ts": T0 + 1200}),  # no state
+        json.dumps({"type": "status", "sensor": "tower-e", "ts": T0 + 1200, "state": 7}),
+    ],
+)
+def test_a_heartbeat_without_a_valid_state_keeps_the_last_one(live: LiveState, line: str) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(status(sensor="tower-e", ts=T0 + 200, state="booting"))
+    next_step(live)
+    live.ingest(line)
+    next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "booting", T0 + 1000)
+
+
+def test_a_sensor_the_site_does_not_list_gets_no_state_and_is_counted(live: LiveState) -> None:
+    live.ingest(status(sensor="tower-x", ts=T0))  # used as today: it can start the clock
+    assert live.counters.unknown_sensor == 1 and live.picture.sensors == all_ok(T0)
+
+
+def test_a_sensor_field_that_is_not_text_does_not_raise(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(json.dumps({"type": "status", "sensor": ["tower-n"], "ts": T0, "state": "ok"}))
+    assert (live.counters.invalid, live.counters.unknown_sensor) == (1, 0)
+
+
+def test_a_feed_reconnect_starts_every_sensor_over(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    live.ingest(status(sensor="tower-e", ts=T0 + 200, state="booting"))
+    for _ in range(6):
+        next_step(live)  # booting from 1 s, silent at 6 s
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "silent", T0 + 200)
+    live.stream_disconnected()
+    live.stream_connected()
+    assert sensor_state(live.picture, "tower-e").state == "silent"  # the last picture stays until a line arrives
+    live.ingest(status(sensor="rf-2", ts=T0 + 60_000))  # resets the picture; rf-2 cannot start the clock
+    assert live.picture == Picture(None, ())  # no states until the clock starts
+    live.ingest(status(ts=T0 + 60_000))
+    assert live.picture.sensors == all_ok(T0 + 60_000)  # the booting report is forgotten
+    for _ in range(5):
+        next_step(live)
+    assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "silent", T0 + 60_000)
+
+
+def test_each_sensor_change_is_taken_once_in_order(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    assert live.take_sensor_changes() == []  # a clock start is not a change
+    for _ in range(5):
+        next_step(live)
+    silent = [SensorHealth(s, "silent", T0) for s in ("tower-e", "tower-s", "tower-w", "rf-1", "rf-2")]
+    assert live.take_sensor_changes() == silent
+    assert live.take_sensor_changes() == []
+
+
+def test_when_every_trusted_sensor_stops_nobody_turns_silent_and_a_hole_flags_everyone_for_one_step() -> None:
+    # An assumption, pinned (design: a hole in the whole feed gets no special handling).
+    live = live_state(sensors=("tower-n", "tower-e", "rf-2"))
+    live.ingest(status(sensor="tower-n", ts=T0))
+    live.ingest(status(sensor="tower-e", ts=T0 + 100))
+    for s in range(0, 10, 2):
+        live.ingest(status(sensor="rf-2", ts=T0 + 200 + s * 1000))  # rf-2 goes on; it cannot move the clock
+    assert live.now_ms == T0 + 100  # the clock stopped: no step runs
+    assert [h.state for h in live.picture.sensors] == ["ok", "ok", "ok"]
+    live.ingest(status(sensor="tower-n", ts=T0 + 8100))  # the feed is back 8 s later: one step, at 8 s
+    assert live.picture.sensors == (
+        SensorHealth("tower-n", "silent", T0),  # the sender too: a line is stamped after the step it runs
+        SensorHealth("tower-e", "silent", T0 + 100),
+        SensorHealth("rf-2", "silent", T0 + 100),  # stamped with the stopped clock
+    )
+    live.ingest(status(sensor="tower-e", ts=T0 + 8200))
+    live.ingest(status(sensor="rf-2", ts=T0 + 8300))
+    next_step(live)
+    assert [(h.state, h.since_ms) for h in live.picture.sensors] == [("ok", T0 + 9000)] * 3
+
+
+def test_a_line_is_stamped_with_the_clock_it_moved() -> None:
+    live = live_state(sensors=("tower-n", "rf-1"))
+    live.ingest(status(sensor="tower-n", ts=T0))
+    live.ingest(status(sensor="rf-1", ts=T0 + 100))
+    live.ingest(status(sensor="rf-1", ts=T0 + 8100))  # rf-1's only line for 2 s restarts the clock after a hole
+    assert sensor_state(live.picture, "rf-1") == SensorHealth("rf-1", "silent", T0 + 100)
+    live.ingest(status(sensor="tower-n", ts=T0 + 9000))
+    assert sensor_state(live.picture, "rf-1") == SensorHealth("rf-1", "ok", T0 + 9000)  # one step, not two
+
+
+def test_the_only_sensor_on_an_intruder_goes_silent(guarded: LiveState) -> None:
+    open_alarm(guarded)  # tower-n sees a person in the yard at 0–3 s, then stops
+    for s in range(4, 8):
+        guarded.ingest(status(sensor="tower-e", ts=T0 + s * 1000))  # another tower keeps the clock moving
+    assert sensor_state(guarded.picture, "tower-n").state == "ok"  # 4 s without a message
+    guarded.ingest(status(sensor="tower-e", ts=T0 + 8000))
+    assert sensor_state(guarded.picture, "tower-n") == SensorHealth("tower-n", "silent", T0 + 3000)
+    [alarm] = guarded.pending_alarm_changes()
+    assert len(guarded.picture.objects) == 1 and alarm.closed_at_ms is None  # no special handling: both go on
+    for s in range(9, 14):
+        guarded.ingest(status(sensor="tower-e", ts=T0 + s * 1000))
+    assert len(guarded.picture.objects) == 1  # 10 s after its last detection: still held
+    guarded.ingest(status(sensor="tower-e", ts=T0 + 14_000))
+    [alarm] = guarded.pending_alarm_changes()
+    assert guarded.picture.objects == () and (alarm.closed_at_ms, alarm.close_reason) == (T0 + 14_000, "lost")
+
+
+def test_a_saved_picture_keeps_its_states_when_later_ones_change(live: LiveState) -> None:
+    live.ingest(status(ts=T0))
+    for _ in range(5):
+        next_step(live)
+    at_4_s, at_5_s = live.saved_at(T0 + 4000), live.saved_at(T0 + 5000)
+    assert at_4_s is not None and sensor_state(at_4_s, "tower-e").state == "ok"
+    assert at_5_s is not None and sensor_state(at_5_s, "tower-e").state == "silent"

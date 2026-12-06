@@ -8,10 +8,11 @@ import pytest
 
 from app.pipeline.alarms import AlarmChange
 from app.pipeline.clean import Counters, distance_m
+from app.pipeline.health import SensorHealth
 from app.pipeline.live import LiveState, Picture
 from app.pipeline.zones import Zone, zones_at
 from app.services.site import site_service
-from tests.lines import T0, live_state
+from tests.lines import SENSORS, T0, live_state, sensor_state
 
 STAYS = [  # data-notes, the intrusion table: zone, class, first and last second inside
     ("restricted-core", "drone", 131, 152),
@@ -35,6 +36,7 @@ class Replayed:
     rf2_lines: int  # lines from rf-2...
     rf2_moves: int  # ...and how many of them moved the picture clock
     raised: dict[str, int]  # alarm id -> the second of the step that first queued it
+    changes: list[SensorHealth]  # every sensor change, as the ingest task would log them
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +63,7 @@ def replayed(data_dir: Path) -> Replayed:
             copies[second] = asdict(kept)
             for change in live.pending_alarm_changes():  # nothing is dropped here: every alarm ever raised
                 raised.setdefault(change.alarm_id, second)
-    return Replayed(live, zones, centre, pictures, copies, rf2_lines, rf2_moves, raised)
+    return Replayed(live, zones, centre, pictures, copies, rf2_lines, rf2_moves, raised, live.take_sensor_changes())
 
 
 def inside(replayed: Replayed, zone_id: str, cls: str, second: int) -> list[str]:
@@ -196,3 +198,43 @@ def test_late_lines_never_change_a_saved_picture(replayed: Replayed, second: int
     saved = replayed.live.saved_at(T0 + second * 1000)
     assert saved is not None and saved.at_ms == T0 + second * 1000
     assert asdict(saved) == replayed.copies[second]
+
+
+SENSOR_CHANGES = [  # the "Done when" table: step second, sensor, state, since (whole second)
+    (455, "rf-2", "silent", 449),
+    (456, "rf-2", "booting", 456),
+    (458, "rf-2", "ok", 458),
+    (905, "tower-s", "silent", 899),
+    (908, "tower-s", "ok", 908),
+    (1116, "tower-e", "silent", 1110),
+    (1156, "tower-e", "ok", 1156),
+]
+
+
+def test_exactly_the_seven_sensor_changes(replayed: Replayed) -> None:
+    got, state = [], dict.fromkeys(SENSORS, "ok")
+    for second, picture in replayed.pictures.items():
+        assert [h.sensor for h in picture.sensors] == list(SENSORS)
+        for h in picture.sensors:
+            if h.state != state[h.sensor]:
+                state[h.sensor] = h.state
+                got.append((second, h.sensor, h.state, (h.since_ms - T0) // 1000))
+    assert got == SENSOR_CHANGES  # and so no other sensor is silent or booting at any second
+
+
+def test_the_changes_to_log_are_the_same_seven(replayed: Replayed) -> None:
+    got = [(c.sensor, c.state, (c.since_ms - T0) // 1000) for c in replayed.changes]
+    assert got == [(sensor, state, since) for _, sensor, state, since in SENSOR_CHANGES]
+
+
+def test_the_saved_pictures_around_tower_e_going_silent(replayed: Replayed) -> None:
+    def tower_e(second: int) -> str:
+        saved = replayed.live.saved_at(T0 + second * 1000)
+        assert saved is not None and saved.at_ms == T0 + second * 1000
+        return sensor_state(saved, "tower-e").state
+
+    assert (tower_e(1100), tower_e(1130)) == ("ok", "silent")
+
+
+def test_the_recording_names_no_sensor_the_site_does_not_list(replayed: Replayed) -> None:
+    assert replayed.live.counters.unknown_sensor == 0

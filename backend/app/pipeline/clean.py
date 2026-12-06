@@ -45,7 +45,7 @@ class Counters:
 
     lines: int = 0  # non-blank lines received
     unparseable: int = 0  # #1 not a JSON object with a known type
-    statuses: int = 0  # valid heartbeats (only used for the clock, for now)
+    statuses: int = 0  # valid heartbeats: they move the clock and carry the sensor's state
     detections: int = 0  # detections that parsed, before validation
     invalid: int = 0  # #3 dropped: missing or malformed field (no position, bad ts, unknown class)
     off_site: int = 0  # dropped: position not on site, either way round
@@ -56,6 +56,7 @@ class Counters:
     out_of_order: int = 0  # #9 older than the track's latest position, or than the track timeout: not applied
     future_ts: int = 0  # ts more than MAX_AHEAD_MS ahead of the picture clock (pipeline/live.py): dropped
     no_clock: int = 0  # detections before the clock started (pipeline/live.py, clock_quorum): skipped
+    unknown_sensor: int = 0  # lines naming a sensor sensors.json does not have: no state kept (pipeline/health.py)
     expired: int = 0  # #13 tracks dropped after being silent too long
     alarm_changes_rejected: int = 0  # alarm changes the database refused for good: dropped (runtime/ticker.py)
 

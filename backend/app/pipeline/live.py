@@ -17,6 +17,10 @@ second. Between steps, `picture` is the last one built: what the map shows and w
 Each step also runs the alarm rules. Their changes wait in a pending store, the latest one per alarm, until the
 ticker (runtime/ticker.py) has committed them and drops them.
 
+Each step also checks the sensors (pipeline/health.py), before the picture is built, so every picture, live and
+saved, carries each sensor's state. Any parsed line counts as a message from its sensor, stamped with the clock after
+the line is processed. A clock start (process start, feed reconnect) makes every sensor `ok` and heard.
+
 Each step ends by saving its picture. The last `pictures_kept` are kept, one per second, and a save is never
 rewritten: the picture at T is what the system knew at T. A feed reconnect keeps them; a new LiveState (a process
 restart) starts with none.
@@ -29,7 +33,7 @@ from dataclasses import dataclass
 from app.pipeline.alarms import AlarmChange, AlarmRules
 from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
 from app.pipeline.correlate import Correlator, LiveObject
-from app.pipeline.health import SensorHealth
+from app.pipeline.health import SensorHealth, SensorMonitor
 from app.pipeline.parse import parse_line
 from app.pipeline.tracks import TrackStore
 from app.pipeline.zones import Zone
@@ -45,7 +49,7 @@ MAX_AHEAD_MS = 60_000
 class Picture:
     at_ms: EpochMs | None  # the whole second of the picture clock it was built on; None before the first step
     objects: tuple[LiveObject, ...]  # in creation order
-    sensors: tuple[SensorHealth, ...] = ()  # empty until sensor states are built
+    sensors: tuple[SensorHealth, ...] = ()  # one per sensor in sensors.json, in its order; empty before the first step
 
 
 class LiveState:
@@ -64,6 +68,8 @@ class LiveState:
         alarm_close_checks: int,
         pictures_kept: int,
         clock_quorum: int,
+        sensors: Sequence[str],
+        sensor_silent_ms: EpochMs,
     ) -> None:
         self.counters = Counters()  # cumulative: survive stream reconnects
         self.connected = False  # the sensor feed, as last reported by the ingest task
@@ -87,6 +93,8 @@ class LiveState:
         # The latest change per alarm id, until the ticker has committed it. A change is the alarm's whole state,
         # so a newer one replaces an older one: one write per changed alarm per tick, at any replay speed.
         self._pending: dict[str, AlarmChange] = {}
+        self._sensors = SensorMonitor(sensors, sensor_silent_ms, self.counters)
+        self._sensor_changes: list[SensorHealth] = []  # until the ingest task takes them to log
         self.picture = Picture(None, ())  # replaced whole by each step, never changed in place
         self._reset_pending = False
         self._saved: deque[Picture] = deque(maxlen=pictures_kept)  # in time order, by construction
@@ -117,6 +125,11 @@ class LiveState:
 
     # Mutations: the ingest task only.
 
+    def take_sensor_changes(self) -> list[SensorHealth]:
+        """The sensor state changes since the last call, in order, for the ingest task to log."""
+        changes, self._sensor_changes = self._sensor_changes, []
+        return changes
+
     def ingest(self, line: str) -> None:
         """Process one feed line. Never raises on bad data: counts, repairs or skips."""
         if not line.strip():
@@ -128,9 +141,18 @@ class LiveState:
         if raw is None:
             self.counters.unparseable += 1
             return
+        self._process(raw)
+        # Last: any parsed line shows its sensor is sending, kept or not. Stamped with the clock this line may have
+        # moved. A step this line ran saw the sensor's arrival as before the line; a heartbeat's state is taken first.
+        self._sensors.heard(raw.get("sensor"), self.now_ms)
+
+    def _process(self, raw: dict) -> None:
         if raw["type"] == "status":
             status = self._cleaner.status(raw)
-            if status is not None and not self._too_far_ahead(status.ts):
+            if status is None:
+                return
+            self._sensors.reported(status.sensor, status.state)  # by arrival: a wrong ts does not matter for it
+            if not self._too_far_ahead(status.ts):
                 self._advance(status.sensor, status.ts)  # heartbeats keep the clock moving: silent tracks expire
             return
 
@@ -171,6 +193,7 @@ class LiveState:
         self._cleaner.clear()
         self._tracks.clear()
         self._correlator.clear()  # object ids go on counting: they never repeat
+        self._sensors.clear()  # the untaken sensor changes stay: they are log lines for things that happened
 
     def _too_far_ahead(self, ts: EpochMs) -> bool:
         # Before the clock starts there is nothing to compare with: _start_clock checks those times against each other.
@@ -203,14 +226,16 @@ class LiveState:
         for i in range(len(times) - self._clock_quorum, -1, -1):  # the latest agreeing group first
             if times[i + self._clock_quorum - 1] - times[i] <= MAX_AHEAD_MS:
                 self.now_ms = times[i + self._clock_quorum - 1]
+                self._sensors.start(self.now_ms)
                 self._start_ts.clear()
                 return
 
     def _step(self, at_ms: EpochMs) -> None:
         self._tracks.expire(at_ms)
-        self.picture = Picture(at_ms, self._correlator.objects(self._tracks.tracks(), at_ms))
+        self._sensor_changes += self._sensors.check(at_ms)
+        objects = self._correlator.objects(self._tracks.tracks(), at_ms)
+        self.picture = Picture(at_ms, objects, self._sensors.states())
         self._queue(self._alarms.step(self.picture.objects, at_ms))
-        # Still to come: the sensor check, before the save.
         # Last: save the picture, once per second of picture clock. A step for a second already saved (the first
         # line after a reconnect can land in one) saves nothing: the first save for a second is final.
         if not self._saved or at_ms > self._saved[-1].at_ms:

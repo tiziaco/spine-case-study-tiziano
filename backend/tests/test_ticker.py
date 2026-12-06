@@ -12,7 +12,7 @@ from app.db.session import transaction
 from app.runtime.broadcaster import Broadcaster
 from app.runtime.ticker import tick
 from app.services.alarms import alarm_service
-from tests.lines import T0, YARD, detection, live_state, open_alarm, status
+from tests.lines import SENSORS, T0, YARD, detection, live_state, open_alarm, status
 
 
 @pytest.fixture
@@ -144,4 +144,5 @@ async def test_the_tracks_event_carries_the_oldest_save_and_the_sensors(state: S
     state.live.ingest(status(ts=T0))
     state.live.ingest(status(ts=T0 + 1000))
     await tick(state)
-    assert events(queue) == [("tracks", {"at_ms": T0 + 1000, "oldest_at_ms": T0, "objects": [], "sensors": []})]
+    sensors = [{"sensor": s, "state": "ok", "since_ms": T0} for s in SENSORS]
+    assert events(queue) == [("tracks", {"at_ms": T0 + 1000, "oldest_at_ms": T0, "objects": [], "sensors": sensors})]

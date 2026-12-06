@@ -19,6 +19,7 @@ class PipelineCountersOut(BaseModel):
     out_of_order: int
     future_ts: int
     no_clock: int
+    unknown_sensor: int
     expired: int
     alarm_changes_rejected: int  # alarm changes the database refused for good: dropped (runtime/ticker.py)
 

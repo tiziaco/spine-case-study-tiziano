@@ -5,13 +5,15 @@ import json
 from app.pipeline.alarms import AlarmChange
 from app.pipeline.clean import Cleaner, Counters, Detection
 from app.pipeline.correlate import LiveObject
-from app.pipeline.live import LiveState
+from app.pipeline.health import SensorHealth
+from app.pipeline.live import LiveState, Picture
 from app.pipeline.zones import build_zones
 
 T0 = 1_792_889_400_000  # the recording's first heartbeat, epoch ms
 SITE_CENTRE = (48.3110, 11.9185)  # near restricted-core
 ON_SITE = (48.3105, 11.9180)  # (lat, lon)
 TIMEOUT_MS = 10_000
+SENSORS = ("tower-n", "tower-e", "tower-s", "tower-w", "rf-1", "rf-2")  # sensors.json order
 
 # The alarm table as `main` made it, before close_reason and sensors
 OLD_ALARM_TABLE = """CREATE TABLE alarm (id VARCHAR PRIMARY KEY, zone_id VARCHAR, object_id VARCHAR,
@@ -83,8 +85,19 @@ def live_state(**overrides: object) -> LiveState:
         alarm_close_checks=5,
         pictures_kept=900,
         clock_quorum=1,
+        sensors=SENSORS,
+        sensor_silent_ms=5000,
     )
     return LiveState(**(defaults | overrides))
+
+
+def all_ok(since_ms: int) -> tuple[SensorHealth, ...]:
+    return tuple(SensorHealth(sensor, "ok", since_ms) for sensor in SENSORS)
+
+
+def sensor_state(picture: Picture, sensor: str) -> SensorHealth:
+    [health] = [h for h in picture.sensors if h.sensor == sensor]
+    return health
 
 
 def next_step(live: LiveState) -> tuple[LiveObject, ...]:

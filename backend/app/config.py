@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # Trusted sensors that must agree within 60 s before the clock starts, at process start and on each feed
     # reconnect: one broken clock cannot start it (same entry). 1 lets the first trusted line start it.
     clock_quorum: int = 2
+    # A sensor with no message of any kind for this long (picture clock) is silent, DECISIONS.md "What the operator
+    # sees when a sensor goes silent". The longest normal gap in the recording is 2.3 s.
+    sensor_silent_s: float = 5.0
     # Alarm rules, DECISIONS.md "When an alarm opens" and "When an alarm closes": consecutive 1 s checks.
     alarm_open_checks: int = 3  # inside, to open
     alarm_close_checks: int = 5  # outside, to close as `left`

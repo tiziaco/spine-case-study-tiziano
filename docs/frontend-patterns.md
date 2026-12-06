@@ -221,7 +221,7 @@ export type PictureObject = {
   alarm_ids: string[]          // non-empty = draw as alarmed (with alarms)
 }
 export type SensorHealth = { sensor: string; state: "ok" | "booting" | "silent"; last_seen_ms: number }
-// at_ms is null before the backend's first message; sensors come with sensor health
+// at_ms is null before the backend's first picture; sensors come with sensor health
 export type Picture = { at_ms: number | null; objects: PictureObject[]; sensors: SensorHealth[] }
 
 export const pictureKeys = {
@@ -364,10 +364,10 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
   sensor feed. The backend still sends `tracks` every second in that case, with an `at_ms` that no longer
   moves. So staleness is measured on the picture clock: if `at_ms` has not changed for 5 s
   (`Date.now() - freshAt`), the picture is stale, whatever `status` says. A stream that stops delivering events
-  trips the same check. Why 5 s: in normal operation `at_ms` moves every second, because the towers send
-  at 1 Hz and their clocks are trusted (it advanced on 1,197 of 1,197 one-second reads of the recording). The 5 s
-  leave room for the 1 s tick, the banner's 1 s re-check and a short stall on the network. It is also the limit
-  for one silent sensor.
+  trips the same check. Why 5 s: `at_ms` is the whole second of the picture clock a picture was built on,
+  and the backend builds one picture per second of that clock: 1,200 pictures in the 1,200 s recording, at most
+  1.3 s apart by arrival. The 5 s leave room for the 1 s tick, the banner's 1 s re-check and a short stall on
+  the network. It is also the limit for one silent sensor.
 - **"Changed", not "greater".** The backend restarts its picture clock when its sensor feed reconnects (see
   backend-patterns, Ingest), so `at_ms` can go back. The stream opening also counts as fresh.
 - **Known gap:** an event that arrives while the re-read is in flight is applied and then overwritten by the

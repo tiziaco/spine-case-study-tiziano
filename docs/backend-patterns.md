@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     history_window_s: int = 900              # the timeline's 15 minutes
     tick_interval_s: float = 1.0             # SSE publish + alarm persist cadence
     track_timeout_s: float = 10.0            # a track silent this long is dropped (#13); 1.6 s above the worst first-copy lag (8.4 s)
+    correlation_gate_airborne_m: float = 150.0   # drone, bird
+    correlation_gate_ground_m: float = 50.0      # person, vehicle, unknown
+    fusion_fresh_s: float = 3.0              # tracks updated this recently make the object's position
+    untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})   # never move the picture clock; env: '["rf-2"]'
     ingest_enabled: bool = True              # off in API tests
 
 
@@ -97,9 +101,7 @@ def get_settings() -> Settings:
     return Settings()
 ```
 
-Decided values that still need a setting: correlation gates (150 m drone and bird, 50 m the rest), fusion
-freshness (3 s), open after 3 s, close after 5 s, sensor silent after 5 s, sensors whose clock is not trusted
-(`rf-2`).
+Decided values that still need a setting: open after 3 s, close after 5 s, sensor silent after 5 s.
 
 ## Time
 
@@ -122,7 +124,8 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
-  It takes plain values (site centre, track timeout), not `Settings`: `pipeline/` imports nothing from the app.
+  It takes plain values (site centre, track timeout, the two correlation gates, the fusion freshness, the
+  untrusted clock sensors, the object id token), not `Settings`: `pipeline/` imports nothing from the app.
 - **Only the ingest task changes the picture**, through synchronous methods (`live.ingest(line)`). Handlers only
   read. The ticker reads too, with one exception: it removes alarm changes from the pending list once they are
   committed (also a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
@@ -146,8 +149,15 @@ async def lifespan(app: FastAPI):
     app.state.session_factory = create_session_factory(engine)
     zones = site_service.load_zones(settings.data_dir)          # read once, shared by map and alarm check
     app.state.site = site_service.site_out(settings.data_dir, zones)
-    app.state.live = LiveState(site_centre=site_service.centre(app.state.site),
-                               track_timeout_ms=round(settings.track_timeout_s * 1000))
+    app.state.live = LiveState(
+        site_centre=site_service.centre(app.state.site),
+        track_timeout_ms=round(settings.track_timeout_s * 1000),
+        gate_airborne_m=settings.correlation_gate_airborne_m,
+        gate_ground_m=settings.correlation_gate_ground_m,
+        fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
+        untrusted_clock_sensors=settings.untrusted_clock_sensors,
+        id_token=secrets.token_hex(4),   # makes object ids unique across restarts: `<token>-<n>`
+    )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
 
@@ -197,8 +207,8 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
 Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health`.
 
 - **A new connection starts a fresh picture, from its first line.** `stream_connected()` marks a reset; the first
-  line the connection delivers clears the tracks, the dedup and revision keys and the picture clock (counters
-  and the saved pictures stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
+  line the connection delivers clears the tracks, the objects, the picture, the dedup and revision keys and the
+  picture clock (counters, the object id counter and the saved pictures stay). The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
@@ -206,7 +216,8 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still there, a new alarm opens
   2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too, so an old alarm can
   never point at a new object. At process start the pipeline is empty and the open rows are only in SQLite,
-  so the lifespan closes them through `alarm_service` before ingest starts. Not built.
+  so the lifespan closes them through `alarm_service` before ingest starts. Object ids that never repeat are
+  built (a random run token made at start, plus a counter: `a3f9c2e1-17`); closing the alarms is not built.
 - **`Exception` is caught too, per line.** The pipeline never raises on bad data, so anything else is a bug. The
   line is logged and skipped and reading goes on: a reconnect would reset the picture and lose what is sent
   meanwhile. The outer handler catches bugs outside the pipeline and reconnects; a dead ingest task would leave
@@ -219,7 +230,7 @@ connect would retry it every second forever.
 ### Ticker: persist, then publish
 
 Every `tick_interval_s` the ticker does three things in order (only step 3 is built so far): persist the pending alarm changes, publish the
-alarms that changed, publish the `tracks` batch. Persisting per tick (not per message) keeps writes at ~1/s.
+alarms that changed, publish the picture stored by the pipeline's last step as a `tracks` event. Persisting per tick (not per message) keeps writes at ~1/s.
 
 ```python
 async def tick(state: State) -> None:
@@ -249,8 +260,8 @@ async def tick(state: State) -> None:
         for alarm in alarms:
             state.broadcaster.publish("alarm", AlarmOut.model_validate(alarm))
 
-    # 3. Publish the picture. The pipeline returns its own types; the picture service makes the API shape,
-    #    the same one GET /api/snapshot returns.
+    # 3. Publish the picture the pipeline's last step stored; the ticker builds nothing. The pipeline returns its
+    #    own types; the picture service makes the API shape, the same one GET /api/snapshot returns.
     state.broadcaster.publish("tracks", picture_service.live(state.live))
 ```
 
@@ -263,8 +274,9 @@ async def tick(state: State) -> None:
 - **The ticker decides nothing.** Zone checks, alarm changes and picture saves happen in the pipeline. The ticker
   persists and publishes what is pending.
 - **Sensor state changes need a publisher too.** A sensor that turns silent sends nothing, so the pipeline's
-  per-second step detects it and queues the change, and the ticker publishes it as a `sensor` event. Not built,
-  and not among the three steps above yet.
+  per-second step detects it and queues the change, and the ticker publishes it as a `sensor` event. The
+  per-second step exists (`LiveState._step`); the sensor check in it is not built, and not among the three
+  steps above yet.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever

@@ -1,19 +1,24 @@
 import { CircleMarker, Tooltip } from "react-leaflet"
 
+import type { AlarmLook } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
-import { objectRadius, objectStyle } from "@/lib/map-style"
+import { alarmedRadius, alarmStyle, objectRadius, objectStyle } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
 
 // Keyed by id: a new position moves the existing marker (setLatLng) instead of remounting it.
-export function ObjectMarkers({ objects }: { objects: PictureObject[] }) {
-  return objects.map((object) => (
-    <CircleMarker
-      key={object.id}
-      center={[object.lat, object.lon]}
-      radius={objectRadius}
-      pathOptions={objectStyle[object.object_class]}
-    >
-      <Tooltip>{messages.map.object(object.object_class, object.sensors)}</Tooltip>
-    </CircleMarker>
-  ))
+// `alarmed` comes from the alarm list (alarmedObjects), so the map and the list are drawn from the same records.
+export function ObjectMarkers({ objects, alarmed }: { objects: PictureObject[]; alarmed: Map<string, AlarmLook> }) {
+  return objects.map((object) => {
+    const look = alarmed.get(object.id)
+    return (
+      <CircleMarker
+        key={object.id}
+        center={[object.lat, object.lon]}
+        radius={look ? alarmedRadius : objectRadius}
+        pathOptions={look ? alarmStyle[look] : objectStyle[object.object_class]}
+      >
+        <Tooltip>{messages.map.object(object.object_class, object.sensors)}</Tooltip>
+      </CircleMarker>
+    )
+  })
 }

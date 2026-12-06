@@ -1,21 +1,34 @@
+import { useMemo, useState } from "react"
+
+import { AlarmList } from "@/components/alarms/alarm-list"
 import { ConnectionBanner } from "@/components/connection/connection-banner"
 import { SiteMap } from "@/components/map/site-map"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
 import { type PictureObject, usePicture } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
+import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/lib/operator"
 
-const NO_OBJECTS: PictureObject[] = [] // one constant, so an empty picture is not a new array every render
+// One constant each, so an empty picture or list is not a new array every render.
+const NO_OBJECTS: PictureObject[] = []
+const NO_ALARMS: Alarm[] = []
 
-// The one screen: map | alarm panel, timeline bar, connection banner. Alarms and timeline are placeholders for now.
+// The one screen: map | alarm panel, timeline bar, connection banner. The timeline is a placeholder for now.
+// It owns the alarm list, because the map needs the same data, and the operator's name.
 export function OperatorScreen() {
   const health = useHealth()
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
   const picture = usePicture({ enabled: stream.status !== "connecting" })
+  const alarms = useAlarms({ enabled: stream.status !== "connecting" })
+  const alarmed = useMemo(() => alarmedObjects(alarms.data ?? NO_ALARMS), [alarms.data])
+  const [name, setName] = useState(() => getOperator() ?? "") // safe: the screen only runs in the browser
+  const operator = toOperator(name)
   const status = health.isPending
     ? messages.status.checking
     : health.isSuccess
@@ -26,6 +39,23 @@ export function OperatorScreen() {
     <div className="grid h-full grid-rows-[auto_1fr_auto]">
       <header className="flex items-center justify-between border-b px-4 py-2">
         <h1 className="font-heading text-lg font-semibold">Site picture</h1>
+        <div className="flex items-center gap-2 text-sm">
+          <label htmlFor="operator">{messages.operator.label}</label>
+          <Input
+            id="operator"
+            className="w-48"
+            placeholder={messages.operator.placeholder}
+            maxLength={OPERATOR_MAX_LENGTH}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value)
+              saveOperator(e.target.value)
+            }}
+          />
+          <span className="text-muted-foreground">
+            {operator ? messages.operator.recording(operator) : messages.operator.missing}
+          </span>
+        </div>
         <span className="text-sm text-muted-foreground">{status}</span>
       </header>
       <main className="grid min-h-0 grid-cols-[1fr_24rem]">
@@ -40,7 +70,7 @@ export function OperatorScreen() {
                 {messages.map.unavailable}
               </p>
             ) : (
-              <SiteMap site={site.data} objects={picture.data?.objects ?? NO_OBJECTS} />
+              <SiteMap site={site.data} objects={picture.data?.objects ?? NO_OBJECTS} alarmed={alarmed} />
             )}
           </div>
           {/* Above Leaflet's panes and controls (z-index up to 1000). */}
@@ -50,7 +80,10 @@ export function OperatorScreen() {
             </div>
           </div>
         </section>
-        <aside className="border-l p-4 text-muted-foreground">{messages.placeholders.alarms}</aside>
+        <aside className="min-h-0 overflow-y-auto border-l p-4">
+          <h2 className="mb-2 font-heading font-semibold">{messages.alarms.title}</h2>
+          <AlarmList alarms={alarms.data} site={site.data} atMs={picture.data?.at_ms ?? null} operator={operator} />
+        </aside>
       </main>
       <footer className="border-t px-4 py-4 text-muted-foreground">{messages.placeholders.timeline}</footer>
     </div>

@@ -42,7 +42,6 @@ export const messages = {
     recording: (name: string) => `Acknowledging as ${name}`,
   },
   placeholders: {
-    alarms: "Alarms",
     timeline: "Timeline",
   },
 } as const

@@ -575,6 +575,7 @@ must close its `EventSource` in cleanup, or there are two streams.
 
 Vitest + Testing Library in jsdom, set up as in the Next.js Vitest guide (`@vitejs/plugin-react`; the `@/` alias
 via Vite's own `resolve.tsconfigPaths`). Vitest runs the modules directly, without the Next build.
+Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanup` after each test.
 `@babel/plugin-transform-runtime` is pinned to v7 in devDependencies: otherwise npm resolves an optional peer of
 `@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 

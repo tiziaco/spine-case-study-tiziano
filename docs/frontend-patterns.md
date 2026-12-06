@@ -22,13 +22,13 @@ frontend/
       screen/
         operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
         operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
-        operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection banner
+        operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection and sensor banners
         operator-screen.test.tsx
       ui/                      # shadcn primitives (Base UI variant)
       map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
       timeline/                # timeline-bar.tsx
-      connection/              # connection-banner.tsx
+      connection/              # connection-banner.tsx, sensor-banner.tsx
     lib/
       api/                     # the backend client, one module per backend resource
         fetcher.ts             # apiFetch + ApiError
@@ -385,7 +385,7 @@ A sensor in state `booting` or `silent` gets a persistent banner as well: its na
 (`last_seen_ms`, as a duration on the picture clock). It clears when the sensor is `ok` again and needs no
 acknowledgement. The sensor's map marker changes with the state. In review mode the markers show the snapshot's
 sensor states. The banner always shows the live state, like the alarm list. When the whole picture is stale, the
-connection banner replaces it.
+connection banner replaces it. Its copy goes in `messages.ts` like the rest.
 
 ## Live and review mode
 

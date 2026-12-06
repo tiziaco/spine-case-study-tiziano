@@ -12,10 +12,10 @@ clock. `rf-2` is not trusted (#8): its detections are used, its timestamps never
 ```
 ┌──────────────────┐  NDJSON   ┌──────────────────────── backend (FastAPI, one process) ───────────────────────┐
 │ replay_server.py │──/stream─▶│ ingest ─▶ clean ─▶ track store ─▶ correlate ─▶ zones ─▶ alarm engine        │
-└──────────────────┘           │                        │                                   │                 │
-                               │                 history buffer                          SQLite             │
-                               │                  (15 min, RAM)                    (alarms, acks)           │
-                               │                        └──────────────┬───────────────────┘                 │
+└──────────────────┘           │                                                  │         │                 │
+                               │                                         saved pictures      SQLite           │
+                               │                                           (900, RAM)    (alarms, acks)       │
+                               │                                                  └────┬────┘                 │
                                │            broadcaster (SSE) · REST API · static files (exported UI)        │
                                └──────────────────────────────────────────────┬───────────────────────────────┘
                                                                               │ one origin:  /  and  /api/*
@@ -53,7 +53,7 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 The rules in stages 6–9 and sensor health are decided. The numbers from the recording behind each one are in
 `DECISIONS.md`.
 
-Zone checks, alarm checks and the picture save run in one step per second of picture clock, inside the pipeline.
+Zone checks, alarm checks, the sensor-silence check and the picture save run in one step per second of picture clock, inside the pipeline.
 Replay speed therefore does not change the result.
 
 ## State
@@ -82,7 +82,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
-| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts` (default: the live picture): objects and sensor states as the system knew them then. An object counts as alarmed at `ts` when its alarm has `opened_at_ms ≤ ts` and had not closed before `ts`, and as acknowledged when `acked_at_ms ≤ ts`. Used on connect and by the timeline. Built so far: the live picture, `{at_ms, objects}`, no `at`. |
+| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts` (default: the live picture): objects, each with the ids of the alarms that cover `ts`, and sensor states as the system knew them then. An object counts as alarmed at `ts` when its alarm has `opened_at_ms ≤ ts` and had not closed before `ts`, and as acknowledged when `acked_at_ms ≤ ts`. Used on connect and by the timeline. Built so far: the live picture, `{at_ms, objects}`, no `at`. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. A closed and acknowledged alarm leaves the list 15 minutes of picture clock after it closed. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |

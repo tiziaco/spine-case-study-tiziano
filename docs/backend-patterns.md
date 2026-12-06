@@ -30,7 +30,7 @@ backend/
       live.py                # LiveState: wires the stages, owns all in-memory state, saves one picture per picture-clock second
     services/
       alarms/                # service.py, repository.py, exceptions.py, __init__.py
-      picture/               # snapshot at T from LiveState + active alarms; no repository
+      picture/               # snapshot at T from LiveState + the alarms that cover T; no repository
       site/                  # startup: reads site.geojson + sensors.json, builds SiteOut; no repository
     runtime/
       ingest.py              # stream reader, reconnect loop
@@ -205,7 +205,8 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
 - **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time, at process
   start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still there, a new alarm opens
   2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too, so an old alarm can
-  never point at a new object.
+  never point at a new object. At process start the pipeline is empty and the open rows are only in SQLite,
+  so the lifespan closes them through `alarm_service` before ingest starts. Not built.
 - **`Exception` is caught too, per line.** The pipeline never raises on bad data, so anything else is a bug. The
   line is logged and skipped and reading goes on: a reconnect would reset the picture and lose what is sent
   meanwhile. The outer handler catches bugs outside the pipeline and reconnects; a dead ingest task would leave
@@ -261,6 +262,9 @@ async def tick(state: State) -> None:
   one publisher, two writers can never send the same alarm out of order.
 - **The ticker decides nothing.** Zone checks, alarm changes and picture saves happen in the pipeline. The ticker
   persists and publishes what is pending.
+- **Sensor state changes need a publisher too.** A sensor that turns silent sends nothing, so the pipeline's
+  per-second step detects it and queues the change, and the ticker publishes it as a `sensor` event. Not built,
+  and not among the three steps above yet.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever

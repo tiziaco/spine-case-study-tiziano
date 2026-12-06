@@ -5,8 +5,7 @@ How the system is built: [`docs/architecture.md`](docs/architecture.md).
 
 ## Business logic
 
-Each entry: what the brief left open, what I chose, why, and the alternative I rejected. Filled in as the logic
-is built.
+Each entry: what the brief left open, what I chose, why, and the alternative I rejected.
 
 ### What one alarm is
 
@@ -24,7 +23,7 @@ is built.
 
 **Chosen.** An alarm opens when an object's fused position has been inside the zone (buffer included, hole excluded) on 3 consecutive one-second checks. Its opened time is the first of those seconds. A second without a fresh position does not count as inside.
 
-**Why.** With every sensor working the wait makes no difference: the 8 real intrusions last 17–93 s and open one alarm each whether I wait 1, 2, 3 or 5 s. The wait is for reduced coverage, which the recording has (`tower-e` is silent for 48 s). I re-ran each case with only two of its sensors: opening on the first second gives 17 false alarms from the two drones that only come near a zone, and waiting 3 s gives none. No real intrusion is missed in any of the 90 reduced runs. The cost is 2 s, about 36 m for a drone at 18 m/s, and a stay under 3 s raises nothing. The 2 s count from the moment the fused position enters. A single sensor can report "inside" earlier: the fused position enters 0–10 s after the first one does. The gap is largest for the person at `fuel-store` (545 s against 555 s), and in those 10 s only 7 detections were inside, where three towers seeing the person inside throughout would give about 30.
+**Why.** With every sensor working the wait makes no difference: the 8 real intrusions last 17–93 s and open one alarm each whether I wait 1, 2, 3 or 5 s. The wait is for reduced coverage, which the recording has (`tower-e` is silent for 45 s). I re-ran each case with only two of its sensors: opening on the first second gives 17 false alarms from the two drones that only come near a zone, and waiting 3 s gives none. No real intrusion is missed in any of the 90 reduced runs. The cost is 2 s, about 36 m for a drone at 18 m/s, and a stay under 3 s raises nothing. The 2 s count from the moment the fused position enters. A single sensor can report "inside" earlier: the fused position enters 0–10 s after the first one does. The gap is largest for the person at `fuel-store` (545 s against 555 s), and in those 10 s only 7 detections were inside, where three towers seeing the person inside throughout would give about 30.
 
 **Rejected.** Opening on the first second: with one sensor left, the hovering drone alone raises 8 false alarms on average. Waiting 5 s: 4 s late, and it misses the 809 s drone when only one tower sees it.
 
@@ -48,7 +47,7 @@ is built.
 
 **Why.** The zone file is the site's own statement of what matters, and no zone lists `unknown`. Alarming on it anyway would add 18 alarms to the 8 real ones in 20 minutes. Those objects do not behave like intruders: all 192 live 39 s or less, and the ones inside a zone appear there, drift 2–24 m and vanish. For drones, 2 of the 5 intrusions (674 s and 809 s) have no RF signal. Three towers call each a drone, and they fly at 18.1 and 16.5 m/s, like the drones RF does see (16.5–19.8 m/s) and faster than any of the 121 birds (13.8 m/s at most). RF and cameras together are the stronger signal, so the alarm says which sensors it rests on and the operator can weigh it.
 
-**Rejected.** Alarming on `unknown`: two of three alarms would be noise, and the operator would stop trusting the list. A second, low-priority list for `unknown` or for drones without RF: a drone flying with its radio off is the more serious case, and it would sit where the operator looks last. Requiring RF for a drone alarm: misses 2 of 5 drone intrusions. Requiring two sensors at entry: it removes no false alarm in the recording, because no object seen by one sensor enters a zone, and it would miss every intrusion while only one sensor has a view (`tower-e` is silent for 48 s).
+**Rejected.** Alarming on `unknown`: two of three alarms would be noise, and the operator would stop trusting the list. A second, low-priority list for `unknown` or for drones without RF: a drone flying with its radio off is the more serious case, and it would sit where the operator looks last. Requiring RF for a drone alarm: misses 2 of 5 drone intrusions. Requiring two sensors at entry: it removes no false alarm in the recording, because no object seen by one sensor enters a zone, and it would miss every intrusion while only one sensor has a view (`tower-e` is silent for 45 s).
 
 ### How detections from several sensors become one object
 
@@ -64,9 +63,9 @@ is built.
 
 **Left open.** "Live" and "the last 15 minutes" need a "now". The feed carries timestamps from six sensor clocks that do not agree, and the brief names no reference clock.
 
-**Chosen.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used and its timestamps are left as sent, but it never moves the clock. Zones and alarms are checked once per second of this clock, inside the pipeline. The server's own 1 Hz ticker only saves and publishes.
+**Chosen.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used and its timestamps are left as sent, but it never moves the clock. Zones and alarms are checked once per second of this clock, inside the pipeline. The server's own 1 Hz ticker only writes alarm changes to the database and publishes.
 
-**Why.** On a real site "now" would be the server's clock, synced to the same source as the sensors. A recording cannot use it: its timestamps are in another month, and at `--speed 10` it runs ten times faster than the server. This clock stands in for it. Read once a second, it advanced by about 1 s on 1,197 of 1,197 reads and ran 0.4 s behind arrival, through the `rf-2` reboot, the 48 s `tower-e` silence and the `tower-s` backlog. `rf-2` is excluded because `sensors.json` marks its clock "not verified" and the data agrees: it is 2 s ahead of the others by arrival and about 3 s by position. Checking in feed time gives the same alarms at any replay speed and in tests.
+**Why.** On a real site "now" would be the server's clock, synced to the same source as the sensors. A recording cannot use it: its timestamps are in another month, and at `--speed 10` it runs ten times faster than the server. This clock stands in for it. Read once a second, it advanced by about 1 s on 1,197 of 1,197 reads and ran 0.4 s behind arrival, through the `rf-2` reboot, the 45 s `tower-e` silence and the `tower-s` backlog. `rf-2` is excluded because `sensors.json` marks its clock "not verified" and the data agrees: it is 2 s ahead of the others by arrival and about 3 s by position. Checking in feed time gives the same alarms at any replay speed and in tests.
 
 **Rejected.** Any sensor moving the clock: `rf-2` led it 92 % of the time, so it stood still on 354 of 1,197 reads and jumped 2 s on 352, and every other sensor's data looked 1.3–2.2 s old on arrival. A server clock started from the first message: it needs the replay speed as a setting, and when the feed stops it keeps running, so tracks expire and the map empties while the system is in fact blind. Correcting `rf-2`'s timestamps by a fixed offset: the live picture uses each track's latest position, so the result is the same with a 0, 2 or 3 s correction.
 
@@ -104,7 +103,7 @@ is built.
 
 **Left open.** The brief says an acknowledgement records who and when and does not make the object go away. It does not say what happens when the object has gone before anyone acknowledged.
 
-**Chosen.** A closed alarm is acknowledged the same way as an open one, and the record is the same: who and when. Closing never acknowledges, and acknowledging never closes. A closed alarm stays in the list, marked "left" or "lost" with its closed time, until it is acknowledged. Once an alarm is both closed and acknowledged it moves below the others and leaves the list 15 minutes after it closed. The order is unacknowledged first, then oldest first, whether open or closed.
+**Chosen.** A closed alarm is acknowledged the same way as an open one, and the record is the same: who and when. Closing never acknowledges, and acknowledging never closes. A closed alarm stays in the list, marked with how it closed and when, until it is acknowledged. Once an alarm is both closed and acknowledged it moves below the others and leaves the list 15 minutes after it closed. The order is unacknowledged first, then oldest first, whether open or closed.
 
 **Why.** Five of the 8 alarms are open on screen for under 30 s (20–27 s, all drones), so an operator who takes half a minute acknowledges a closed alarm more often than an open one. A drone that crossed the core for 19 s is something the operator has to see, and the acknowledgement is the record that they did. I do not rank open above closed because the person lost inside `restricted-core` at 590 s is a closed alarm and the most serious of the 8. The 15 minutes match the timeline: while the row is in the list the operator can still look at what happened, and all 8 alarms fit in that window at once. The record itself stays in SQLite.
 

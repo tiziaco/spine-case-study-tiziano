@@ -10,7 +10,7 @@ A hiring case study ("Live site picture", task in `BRIEF.md`): a service that co
 
 | File | Read it for |
 |---|---|
-| `DECISIONS.md` | Business-logic decisions (headings, filled in as built), a short system summary, **What I did not verify** (a required hand-in section) |
+| `DECISIONS.md` | Business-logic decisions (one entry per open point), a short system summary, **What I did not verify** (a required hand-in section) |
 | `docs/architecture.md` | Pipeline stages, state, API endpoints, SSE events, connection flow and its known gap, planned layout |
 | `docs/data-notes.md` | Data issues `#1`–`#13` and the intrusion table with the 8 alarms the end-to-end test expects |
 | `docs/backend-patterns.md` | Backend structure, layering rules, ticker/broadcaster/session code patterns |
@@ -50,7 +50,7 @@ Tests: backend pytest + pytest-asyncio in `backend/tests/`; frontend Vitest + Te
 
 One FastAPI process, one asyncio event loop, serving `/api/*` **and** the Next.js static export (`frontend/out` → `static_dir`, mounted last at `/`). No Node server, no proxy, no CORS at runtime. The site is **offline**: no map tiles, CDN assets or external URLs; the UI uses relative URLs only.
 
-Data flow: `replay_server /stream` → `runtime/ingest.py` → `LiveState.ingest(line)` (runs the pure pipeline: parse → clean/dedup/revision → track store + 15-min history → correlate → zones → alarm state machine) → pending `AlarmChange`s → `runtime/ticker.py` (1 Hz) persists to SQLite then publishes SSE via `runtime/broadcaster.py` → browser writes SSE events into the TanStack Query cache.
+Data flow: `replay_server /stream` → `runtime/ingest.py` → `LiveState.ingest(line)` (runs the pure pipeline: parse → clean/dedup/revision → track store → correlate → zones → alarm state machine → one saved picture per second) → pending `AlarmChange`s → `runtime/ticker.py` (1 Hz) persists to SQLite then publishes SSE via `runtime/broadcaster.py` → browser writes SSE events into the TanStack Query cache.
 
 Invariants that span several files and are easy to break:
 

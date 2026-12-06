@@ -69,11 +69,11 @@ along the southern edge, people walk straight paths mostly outside the zones, dr
 | # | Issue | Count | Implication |
 |---|---|---|---|
 | 7 | Detections beyond the declared range for their class: people/vehicles/unknown by ≤ ~4 %, birds/drones by ≤ ~17 % | 1,018 of 57,536 tower detections | Declared ranges are nominal. Don't reject detections on range. |
-| 8 | `rf-2` clock is **~2 s ahead** of the others (constant offset vs arrival; others agree) | all `rf-2` | Matches the "NTP not verified" note. Not trustworthy for precise time alignment. |
-| 9 | Out-of-order delivery within a sensor; arrival lags `ts` by 0.3–5.5 s | ~25k reorderings | Order by `ts`, not arrival. A late message must not move a track backwards. |
+| 8 | `rf-2` clock is **ahead** of the others: ~2 s measured against arrival, ~3 s measured against where the towers place the same drone (others agree) | all `rf-2` | Matches the "NTP not verified" note. Its detections are used. Its timestamps never move the picture clock. |
+| 9 | Out-of-order delivery within a sensor. Arrival lags `ts` by 0.3–0.6 s for 99 % of first valid copies. The rest is the `tower-s` backlog (#11, up to 8.4 s) and re-delivered duplicates (#5, up to 10.3 s). | ~25k reorderings | Order by `ts`, not arrival. A late message must not move a track backwards. |
 | 10 | `rf-2` reboots at ~450 s (`booting`, 6 s gap), causing #2 | 1 | Handle a sensor restarting mid-stream. |
-| 11 | `tower-s` silent ~10 s (≈898–908 s), then delivers the backlog in a burst | 1 | Heartbeat-based liveness, plus late-arrival handling. |
-| 12 | `tower-e` silent ~48 s (≈1108–1156 s): no detections, **no heartbeats** | 1 | Need heartbeat-based liveness. "No alarm" in its coverage ≠ "nothing there". |
+| 11 | `tower-s` sends nothing for 8 s (≈900–908 s), then delivers the backlog in a burst, heartbeats included and out of order | 1 | Liveness from any message, plus late-arrival handling. It keeps 15 of its 16 track ids. |
+| 12 | `tower-e` silent ~45 s (≈1110–1155 s; heartbeats missing 1108–1156): no detections, **no heartbeats**. It returns with 12 new track ids, none of the old 12. | 1 | Need liveness. The 9 objects only it saw (6 people, 2 vehicles, 1 bird) leave the map and return as new objects. Every zone stays in nominal range of 2 other sensors, but "no alarm" in the open ground only it covers ≠ "nothing there". |
 | 13 | **Track ID reuse**: `W-0101` is a person in `restricted-core` until ≈589 s, silent 51 s, then reappears **1.3 km away as a vehicle** | 1 | `track_id` is not unique over time. Expire silent tracks, or a reused ID inherits another object's history and open alarm. |
 
 Checked and fine: per-track update rates match the declared `update_hz` exactly (1.0 s towers, 0.5 s RF).
@@ -86,27 +86,36 @@ Point-in-zone using shapely (holes respected, buffer applied in a local metric p
 Every alarm-class intrusion is seen by **3–6 sensors simultaneously, each with its own track ID**, so
 without correlation, one object produces 3–6 alarms.
 
-| ≈ time (s) | zone | what | seen by |
-|---|---|---|---|
-| 129–155 | restricted-core | drone | 4 towers + both RF |
-| 299–322 | restricted-core | drone | 4 towers + both RF |
-| 390–457 | restricted-core | person | 4 towers |
-| 531–590 | restricted-core | person (tower-w's track is `W-0101`, see #13) | 4 towers |
-| 545–651 | fuel-store | person | 3 towers |
-| 674–699 | north-approach | drone | 3 towers, **no RF** |
-| 809–831 | north-approach | drone | 3 towers, **no RF** |
-| 950–968 | north-approach | drone | towers + RF, **mostly in the 75 m buffer only** |
-| 1011–1089 | restricted-core | drone **hovering in the hole**, intermittently crossing into the zone | 4 towers + both RF |
-| 1023–1045 | north-approach | drone grazing the buffer edge, one-frame hits | towers + `rf-1` (1 hit) |
+| ≈ time (s) | zone | what | seen by | alarm (s) |
+|---|---|---|---|---|
+| 129–155 | restricted-core | drone | 4 towers + both RF | 131–153 |
+| 299–322 | restricted-core | drone | 4 towers + both RF | 301–320 |
+| 390–457 | restricted-core | person | 4 towers | 394–457 |
+| 531–590 | restricted-core | person (tower-w's track is `W-0101`, see #13) | 4 towers | 538–600, lost |
+| 545–651 | fuel-store | person | 3 towers | 555–648 |
+| 674–699 | north-approach | drone | 3 towers, **no RF** | 676–700 |
+| 809–831 | north-approach | drone | 3 towers, **no RF** | 810–829 |
+| 950–968 | north-approach | drone | towers + RF, **mostly in the 75 m buffer only** | 950–967 |
+| 1011–1089 | restricted-core | drone **hovering in the hole**; single sensors place it in the zone now and then | 4 towers + both RF | none |
+| 1023–1045 | north-approach | drone grazing the buffer edge, one-frame hits | towers + `rf-1` (1 hit) | none |
+
+The first column is the first and last hit by any single sensor. The system alarms on the fused object, checked
+once per second, so an alarm's opened time is 0–10 s after the first hit. It raises 8 alarms for these 10 rows: the fused
+position of the hovering drone stays in the hole, at least 16 m from the zone, and the fused grazing drone is never
+inside the buffer. The 531 s person is lost while inside (last detection ≈590 s), so that alarm closes as "lost".
 
 ### Edge cases this exposes
 
+Each one is decided. The reasons and numbers are in [`DECISIONS.md`](../DECISIONS.md).
+
 - **Hole**: ignoring the inner ring produces a long false alarm at 1011–1089 s; respecting it produces
-  in/out flicker at the boundary, so the alarm logic needs debounce/hysteresis.
+  in/out flicker at the boundary, so the alarm logic needs debounce/hysteresis. Decided: the hole is excluded, and the fused
+  position never flickers into the zone.
 - **Buffer**: the 950 s drone is only caught if the buffer is applied.
 - **One-frame hits** (`N-0157`, `RF-1-4`, n=1): noise or a real brief intrusion? Trade-off between
-  operator trust and a missed intrusion.
+  operator trust and a missed intrusion. Decided: an alarm opens after 3 consecutive seconds inside.
 - **Tower-only drones** (674 s, 809 s): no RF signature. Could be an RF-silent (autonomous) drone or
-  birds misclassified. Three towers agree.
+  birds misclassified. Three towers agree. Decided: they alarm, and the alarm lists the sensors that saw it.
 - **`unknown` and `bird` traffic** crosses every zone repeatedly. No zone lists `unknown` in its alarm
-  classes, so per the brief it does not alarm. Worth an explicit decision.
+  classes, so per the brief it does not alarm. Decided: no alarm. `unknown` would add 18 alarms in
+  the 20 minutes, `bird` 42.

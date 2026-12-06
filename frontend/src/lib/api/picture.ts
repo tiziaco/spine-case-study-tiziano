@@ -25,7 +25,7 @@ export type Picture = {
   at_ms: number | null // the whole second of the picture clock this picture was built on; null when there is none
   oldest_at_ms: number | null // the oldest saved picture: the left end of the timeline; null when none is saved
   objects: PictureObject[]
-  sensors: SensorHealth[] // empty until sensor states are built
+  sensors: SensorHealth[] // one per sensor of the site; empty when there is no picture
 }
 
 export const pictureKeys = {
@@ -56,6 +56,14 @@ export function useSnapshot(atMs: number | null) {
     placeholderData: keepPreviousData,
     meta: { silentError: true },
   })
+}
+
+// The sensors that are not ok, oldest first, then by id. A new array: the picture in the cache is never reordered.
+export function sensorFaults(picture: Picture | undefined): SensorHealth[] {
+  if (!picture) return []
+  return picture.sensors
+    .filter((health) => health.state !== "ok")
+    .sort((a, b) => a.since_ms - b.since_ms || a.sensor.localeCompare(b.sensor))
 }
 
 export type TimelineRange = { fromMs: number; toMs: number }

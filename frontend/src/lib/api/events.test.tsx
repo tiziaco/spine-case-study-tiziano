@@ -53,6 +53,20 @@ describe("applyEvent: tracks", () => {
     applyEvent(client, { type: "tracks", data: picture(2000, [drone]) })
     expect(client.getQueryData(pictureKeys.live)).toBeUndefined()
   })
+  it("keeps the sensors array while no state changes, so the markers do not re-render", () => {
+    const client = new QueryClient()
+    client.setQueryData<Picture>(pictureKeys.live, picture(1000, []))
+    const sensing = (at_ms: number): Picture => ({
+      ...picture(at_ms, []),
+      sensors: [{ sensor: "tower-e", state: "silent", since_ms: 500 }], // a new array each time, deep-equal
+    })
+    applyEvent(client, { type: "tracks", data: sensing(2000) })
+    const first = client.getQueryData<Picture>(pictureKeys.live)?.sensors
+    applyEvent(client, { type: "tracks", data: sensing(3000) })
+    const second = client.getQueryData<Picture>(pictureKeys.live)
+    expect([second?.at_ms, second?.sensors]).toEqual([3000, first])
+    expect(second?.sensors).toBe(first)
+  })
 })
 
 describe("applyEvent: alarm", () => {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
-import { type Picture, type PictureObject, usePicture, useSnapshot } from "@/lib/api/picture"
+import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { OperatorScreen } from "./operator-screen"
@@ -35,9 +35,25 @@ vi.mock("@/components/timeline/timeline-bar", () => ({
 }))
 // Leaflet needs a real browser layout; the screen test only checks what the map is given.
 vi.mock("@/components/map/site-map", () => ({
-  SiteMap: ({ site, objects, alarmed }: { site: Site; objects: PictureObject[]; alarmed: Map<string, unknown> }) => (
+  SiteMap: ({
+    site,
+    objects,
+    alarmed,
+    sensorStates,
+  }: {
+    site: Site
+    objects: PictureObject[]
+    alarmed: Map<string, unknown>
+    sensorStates: SensorHealth[]
+  }) => (
     <div data-testid="site-map">
       {site.timezone} · {objects.length} objects · {alarmed.size} alarmed
+      <span data-testid="map-sensors">
+        {sensorStates
+          .filter((x) => x.state !== "ok")
+          .map((x) => `${x.sensor} ${x.state}`)
+          .join(", ")}
+      </span>
     </div>
   ),
 }))
@@ -70,6 +86,10 @@ const openAlarm: Alarm = {
 }
 // The recording's first alarm, on the drone.
 const first: Alarm = { ...openAlarm, object_id: drone.id, opened_at_ms: s(131), closed_at_ms: s(153), close_reason: "left" }
+const silent: SensorHealth = { sensor: "tower-e", state: "silent", since_ms: T0 + 1_110_080 }
+const booting: SensorHealth = { sensor: "rf-2", state: "booting", since_ms: s(1149) }
+const sensing = (at_ms: number, sensors: SensorHealth[]): Picture => ({ ...frame(at_ms, []), sensors })
+const block = () => screen.queryByRole("heading", { name: /^Sensors/ })
 
 function mockHealth(state: Partial<ReturnType<typeof useHealth>>) {
   vi.mocked(useHealth).mockReturnValue({ isPending: false, isSuccess: false, ...state } as ReturnType<
@@ -106,11 +126,11 @@ describe("OperatorScreen", () => {
     localStorage.clear()
   })
 
-  // Live at 700 s with two objects; the snapshot read answers with `saved` for any T.
-  function liveScreen(saved: Picture | undefined, alarms: Alarm[] = []) {
+  // Live at 700 s with two objects, unless given; the snapshot read answers with `saved` for any T.
+  function liveScreen(saved: Picture | undefined, alarms: Alarm[] = [], livePicture: Picture = frame(s(700), [drone, other])) {
     mockSite({ isSuccess: true, data: site })
     mockStream("live")
-    mockPicture({ isPending: false, data: frame(s(700), [drone, other]) })
+    mockPicture({ isPending: false, data: livePicture })
     mockAlarms({ isPending: false, data: alarms })
     vi.mocked(useSnapshot).mockImplementation(
       (atMs) => ({ data: atMs === null ? undefined : saved, isPlaceholderData: false, isError: false }) as ReturnType<typeof useSnapshot>,
@@ -163,6 +183,69 @@ describe("OperatorScreen", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(messages.connection.reconnecting)
     expect(screen.getByRole("status")).toBeInTheDocument() // still in review
   })
+  describe("sensor states", () => {
+    it("shows no sensor block while every sensor is ok", () => {
+      liveScreen(undefined, [], sensing(s(1151), [{ ...silent, state: "ok" }]))
+      expect(block()).not.toBeInTheDocument()
+      expect(screen.getByTestId("map-sensors")).toBeEmptyDOMElement()
+    })
+
+    it("names the sensors that are silent or booting, oldest first, and marks them on the map", () => {
+      liveScreen(undefined, [], sensing(s(1151), [booting, silent]))
+      expect(screen.getByRole("heading", { name: messages.sensors.title })).toBeInTheDocument()
+      expect(screen.getByText("since 02:08:30 GMT+1 · 40 s")).toBeInTheDocument() // to the live clock
+      expect(screen.getByText("tower-e · silent").compareDocumentPosition(screen.getByText("rf-2 · booting"))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+      expect(screen.getByTestId("map-sensors")).toHaveTextContent("rf-2 booting, tower-e silent")
+    })
+
+    it("clears the block when the sensor is ok again", () => {
+      const { rerender } = liveScreen(undefined, [], sensing(s(1151), [silent]))
+      mockPicture({ isPending: false, data: sensing(s(1156), [{ sensor: "tower-e", state: "ok", since_ms: s(1156) }]) })
+      rerender(<OperatorScreen />)
+      expect(block()).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ["reconnecting", () => mockStream("reconnecting"), messages.connection.reconnecting],
+      [
+        "the picture is stale",
+        // 7.5 s: the hook's "now" was taken at mount, a few ms before this line, and the text rounds down
+        () => vi.mocked(useEventStream).mockReturnValue({ status: "live", freshAt: Date.now() - 7_500 }),
+        messages.connection.stale(7),
+      ],
+    ])("shows the connection banner in place of the block when %s", (_name, breakIt, text) => {
+      const { rerender } = liveScreen(undefined, [], sensing(s(1151), [silent]))
+      breakIt()
+      rerender(<OperatorScreen />)
+      expect(screen.getByRole("alert")).toHaveTextContent(text)
+      expect(block()).not.toBeInTheDocument()
+    })
+
+    it("in review draws the markers as of T and keeps the block on the live state", () => {
+      liveScreen(sensing(s(1100), [{ sensor: "tower-e", state: "ok", since_ms: T0 }]), [], sensing(s(1151), [silent]))
+      expect(screen.getByTestId("map-sensors")).toHaveTextContent("tower-e silent") // live
+      review(s(1100))
+      expect(screen.getByTestId("map-sensors")).toBeEmptyDOMElement() // ok at 1100 s
+      expect(screen.getByText("tower-e · silent")).toBeInTheDocument()
+      expect(screen.getByRole("heading", { name: messages.sensors.titleLive })).toBeInTheDocument()
+    })
+
+    it("in review draws a sensor that was silent at T as silent", () => {
+      liveScreen(sensing(s(1130), [silent]), [], sensing(s(1160), [{ sensor: "tower-e", state: "ok", since_ms: s(1156) }]))
+      review(s(1130))
+      expect(screen.getByTestId("map-sensors")).toHaveTextContent("tower-e silent")
+      expect(block()).not.toBeInTheDocument() // live: ok again
+    })
+
+    it("never draws the live sensor states while a review frame loads", () => {
+      liveScreen(undefined, [], sensing(s(1151), [silent]))
+      review(s(1130))
+      expect(screen.getByTestId("map-sensors")).toBeEmptyDOMElement()
+    })
+  })
+
   it("can go back to live when the timeline has lost its range", () => {
     const { rerender } = liveScreen(frame(s(140), [drone]))
     review(s(140))

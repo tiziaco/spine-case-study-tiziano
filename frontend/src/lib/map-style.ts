@@ -29,6 +29,21 @@ export const sensorStyle: Record<SensorKind, PathOptions> = {
   rf: { color: "#4c1d95", weight: 2, fillColor: "#8b5cf6", fillOpacity: 1 },
 }
 
+// A booting sensor is hollow in its kind's colour; a silent one is grey and dashed, whatever its kind. Neutral on
+// purpose: red is for alarms and a lost connection, amber for zones and review.
+export const sensorBootingStyle: Record<SensorKind, PathOptions> = {
+  camera: { color: "#1e3a8a", weight: 2, fillColor: "#ffffff", fillOpacity: 1 },
+  rf: { color: "#4c1d95", weight: 2, fillColor: "#ffffff", fillOpacity: 1 },
+}
+
+export const sensorSilentStyle: PathOptions = {
+  color: "#71717a",
+  weight: 2,
+  dashArray: "3 3",
+  fillColor: "#d4d4d8",
+  fillOpacity: 1,
+}
+
 export const objectRadius = 6
 
 // By class, so the operator can tell a drone from a bird at a glance. One constant object per class: react-leaflet

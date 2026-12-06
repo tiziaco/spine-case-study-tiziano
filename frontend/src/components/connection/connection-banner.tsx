@@ -9,20 +9,25 @@ import { messages } from "@/lib/messages"
 // pictures in the recording is 1.3 s). Plus a 1 s tick, a 1 s re-check and room for a short stall: 5 s.
 const STALE_AFTER_MS = 5_000
 
-// For an operator, a frozen map that looks live is the worst failure: this stays up until the picture moves
-// again, never a toast that goes away. Wall clock on purpose: it measures whether data is arriving now.
-export function ConnectionBanner({ status, freshAt }: { status: ConnectionStatus; freshAt: number | null }) {
+// Whether the live side is out of date, and what to say. The screen calls it once and gives the result to the
+// banner and to the sensor block, so the two can never disagree. Wall clock on purpose: it measures whether data
+// is arriving now.
+export function useConnectionProblem(status: ConnectionStatus, freshAt: number | null): string | null {
   const now = useNow(1_000)
-  const text =
-    status === "reconnecting"
-      ? messages.connection.reconnecting
-      : status === "live" && freshAt !== null && now - freshAt > STALE_AFTER_MS
-        ? messages.connection.stale(Math.floor((now - freshAt) / 1000))
-        : null
-  if (text === null) return null
+  return status === "reconnecting"
+    ? messages.connection.reconnecting
+    : status === "live" && freshAt !== null && now - freshAt > STALE_AFTER_MS
+      ? messages.connection.stale(Math.floor((now - freshAt) / 1000))
+      : null
+}
+
+// For an operator, a frozen map that looks live is the worst failure: this stays up until the picture moves
+// again, never a toast that goes away.
+export function ConnectionBanner({ problem }: { problem: string | null }) {
+  if (problem === null) return null
   return (
     <Alert variant="destructive" className="border-destructive/50 shadow-md">
-      <AlertDescription>{text}</AlertDescription>
+      <AlertDescription>{problem}</AlertDescription>
     </Alert>
   )
 }

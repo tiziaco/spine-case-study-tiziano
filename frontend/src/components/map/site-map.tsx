@@ -5,7 +5,7 @@ import { useMemo } from "react"
 import { MapContainer, ScaleControl } from "react-leaflet"
 
 import type { AlarmLook } from "@/lib/api/alarms"
-import type { PictureObject } from "@/lib/api/picture"
+import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import { mapBackground } from "@/lib/map-style"
 
@@ -14,10 +14,16 @@ import { SensorMarkers } from "./sensor-markers"
 import { ZoneLayer } from "./zone-layer"
 
 // Vector layers only, no tile layer: the site is offline. Fitted to the site once, on mount.
-// Re-renders at 1 Hz with the objects; the zone and sensor layers are memoised on the site, so they don't.
-type SiteMapProps = { site: Site; objects: PictureObject[]; alarmed: Map<string, AlarmLook> }
+// Re-renders at 1 Hz with the objects. The zone layer is memoised on the site, the sensor layer on the site and the
+// sensor states, so they don't.
+type SiteMapProps = {
+  site: Site
+  objects: PictureObject[]
+  alarmed: Map<string, AlarmLook>
+  sensorStates: SensorHealth[]
+}
 
-export function SiteMap({ site, objects, alarmed }: SiteMapProps) {
+export function SiteMap({ site, objects, alarmed, sensorStates }: SiteMapProps) {
   const bounds = useMemo(() => siteBounds(site), [site])
   return (
     <MapContainer
@@ -30,7 +36,7 @@ export function SiteMap({ site, objects, alarmed }: SiteMapProps) {
     >
       <ScaleControl imperial={false} />
       <ZoneLayer zones={site.zones} />
-      <SensorMarkers sensors={site.sensors} />
+      <SensorMarkers sensors={site.sensors} states={sensorStates} />
       <ObjectMarkers objects={objects} alarmed={alarmed} />
     </MapContainer>
   )

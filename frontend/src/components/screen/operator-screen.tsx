@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react"
 
 import { AlarmList } from "@/components/alarms/alarm-list"
-import { ConnectionBanner } from "@/components/connection/connection-banner"
+import { ConnectionBanner, useConnectionProblem } from "@/components/connection/connection-banner"
 import { SiteMap } from "@/components/map/site-map"
+import { SensorFaults } from "@/components/sensors/sensor-faults"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Input } from "@/components/ui/input"
@@ -10,7 +11,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
-import { type PictureObject, timelineRange, usePicture, useSnapshot } from "@/lib/api/picture"
+import {
+  type PictureObject,
+  type SensorHealth,
+  sensorFaults,
+  timelineRange,
+  usePicture,
+  useSnapshot,
+} from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/lib/operator"
@@ -18,20 +26,24 @@ import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/li
 // One constant each, so an empty picture or list is not a new array every render.
 const NO_OBJECTS: PictureObject[] = []
 const NO_ALARMS: Alarm[] = []
+const NO_SENSORS: SensorHealth[] = []
 
-// The one screen: map | alarm panel, timeline bar, connection banner. It owns the alarm list, because the map
-// needs the same data, and the operator's name.
-// Live: the map draws the live picture. Review (the timeline set T): the map draws the saved picture at T, and
-// the alarm list, the banners and the live picture in the cache keep going live.
+// The one screen: map | sensor block and alarm panel, timeline bar, connection banner. It owns the alarm list,
+// because the map needs the same data, and the operator's name.
+// Live: the map draws the live picture. Review (the timeline set T): the map draws the saved picture at T, its
+// markers show the sensor states at T, and the sensor block, the alarm list, the banner and the live picture in the
+// cache keep going live.
 export function OperatorScreen() {
   const health = useHealth()
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
+  const problem = useConnectionProblem(stream.status, stream.freshAt)
   const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
   const live = usePicture({ enabled: stream.status !== "connecting" })
   const snapshot = useSnapshot(reviewAtMs)
   const shown = reviewAtMs === null ? live.data : snapshot.data // in review, never the live picture
+  const faults = sensorFaults(live.data) // always the live picture, in both modes
   const alarms = useAlarms({ enabled: stream.status !== "connecting" })
   // In review the marking is as of the picture on screen: its own time, which is T except inside a feed gap.
   const alarmed = useMemo(
@@ -81,7 +93,12 @@ export function OperatorScreen() {
                 {messages.map.unavailable}
               </p>
             ) : (
-              <SiteMap site={site.data} objects={shown?.objects ?? NO_OBJECTS} alarmed={alarmed} />
+              <SiteMap
+                site={site.data}
+                objects={shown?.objects ?? NO_OBJECTS}
+                alarmed={alarmed}
+                sensorStates={shown?.sensors ?? NO_SENSORS}
+              />
             )}
           </div>
           {/* Review: an amber frame over the map, above Leaflet's panes, letting the map take the pointer. */}
@@ -102,15 +119,28 @@ export function OperatorScreen() {
                   onBackToLive={() => setReviewAtMs(null)}
                 />
               )}
-              <ConnectionBanner status={stream.status} freshAt={stream.freshAt} />
+              <ConnectionBanner problem={problem} />
             </div>
           </div>
         </section>
-        <aside className="min-h-0 overflow-y-auto border-l p-4">
-          <h2 className="mb-2 font-heading font-semibold">
-            {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}
-          </h2>
-          <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
+        <aside className="flex min-h-0 flex-col border-l">
+          {/* Pinned above the alarms. Hidden while the connection banner shows: then the states are out of date. */}
+          {problem === null && site.isSuccess && faults.length > 0 && (
+            <div className="shrink-0 border-b p-4">
+              <SensorFaults
+                faults={faults}
+                atMs={live.data?.at_ms ?? null}
+                timeZone={site.data.timezone}
+                review={reviewAtMs !== null}
+              />
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <h2 className="mb-2 font-heading font-semibold">
+              {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}
+            </h2>
+            <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
+          </div>
         </aside>
       </main>
       {/* The same height before the site has loaded, so the map does not jump. */}

@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type Picture, timelineRange, useSnapshot } from "./picture"
+import { type Picture, type SensorHealth, sensorFaults, timelineRange, useSnapshot } from "./picture"
 
 const T0 = 1_792_889_400_000
 const MIN = 60_000
@@ -55,5 +55,30 @@ describe("useSnapshot", () => {
     fetchMock.mockImplementation(() => new Promise<Response>(() => {})) // the next read never answers
     rerender({ atMs: T0 + 6000 })
     expect([result.current.data, result.current.isPlaceholderData]).toEqual([saved, true])
+  })
+})
+
+describe("sensorFaults", () => {
+  const health = (sensor: string, state: SensorHealth["state"], since_ms: number): SensorHealth => ({ sensor, state, since_ms })
+  const withSensors = (sensors: SensorHealth[]): Picture => ({ ...live(T0, T0), sensors })
+
+  it("is empty with no picture, no states, or every sensor ok", () => {
+    expect(sensorFaults(undefined)).toEqual([])
+    expect(sensorFaults(withSensors([]))).toEqual([])
+    expect(sensorFaults(withSensors([health("tower-n", "ok", T0)]))).toEqual([])
+  })
+
+  it("keeps booting and silent, oldest first, then by id", () => {
+    const sensors = [
+      health("tower-n", "ok", T0),
+      health("tower-w", "silent", T0 + 5000),
+      health("rf-2", "booting", T0 + 9000),
+      health("tower-e", "silent", T0 + 5000),
+      health("rf-1", "silent", T0 + 1000),
+    ]
+    const picture = withSensors(sensors)
+    expect(sensorFaults(picture).map((s) => s.sensor)).toEqual(["rf-1", "tower-e", "tower-w", "rf-2"])
+    expect(picture.sensors).toBe(sensors) // the picture's own array is not reordered
+    expect(sensors[1].sensor).toBe("tower-w")
   })
 })

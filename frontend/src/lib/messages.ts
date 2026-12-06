@@ -16,6 +16,7 @@ export const messages = {
     unavailable: "The site map could not be loaded.",
     buffer: (zone: string, metres: number) => `${zone}: ${metres} m buffer`,
     object: (objectClass: string, sensors: string[]) => `${objectClass} · seen by ${sensors.join(", ")}`,
+    sensor: (id: string, state: "booting" | "silent" | null) => (state === null ? id : `${id} · ${state}`),
   },
   connection: {
     reconnecting: "Connection lost. Alarms and the live picture are not updating.",
@@ -35,6 +36,12 @@ export const messages = {
     acknowledgedBy: (operator: string, time: string) => `acknowledged by ${operator} at ${time}`,
     where: (lat: number, lon: number, sensors: string[]) =>
       `${lat.toFixed(5)}, ${lon.toFixed(5)} · ${sensors.join(", ")}`,
+  },
+  sensors: {
+    title: "Sensors",
+    titleLive: "Sensors · live",
+    heading: (sensor: string, state: string) => `${sensor} · ${state}`,
+    since: (time: string, duration: string) => `since ${time} · ${duration}`,
   },
   operator: {
     label: "Operator",

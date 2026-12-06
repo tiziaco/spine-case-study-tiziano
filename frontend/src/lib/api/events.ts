@@ -4,7 +4,8 @@ import { useEffect, useState } from "react"
 import { type Alarm, alarmKeys, upsertAlarm } from "./alarms"
 import { type Picture, pictureKeys } from "./picture"
 
-// One variant per SSE event the backend sends (app/runtime/ticker.py). `sensor` comes later.
+// One variant per SSE event the backend sends (app/runtime/ticker.py). Sensor states arrive in `tracks`: there is
+// no `sensor` event.
 export type ServerEvent =
   | { type: "tracks"; data: Picture } // 1 Hz
   | { type: "alarm"; data: Alarm } // opened, updated, closed, acknowledged

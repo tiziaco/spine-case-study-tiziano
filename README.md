@@ -36,9 +36,9 @@ make check        # lint, typecheck, tests, static-export build
 `make dev` runs these three, which also work on their own in separate terminals:
 
 ```sh
-python3 replay_server.py                               # the feed, on :8700
-cd backend && uv run uvicorn app.main:app --port 8000  # the API
-cd frontend && npm run dev                             # the UI, on http://localhost:3000
+python3 replay_server.py                                                            # the feed, on :8700
+cd backend && uv run uvicorn app.main:app --port 8000 --timeout-graceful-shutdown 2  # the API
+cd frontend && npm run dev                                                          # the UI, on http://localhost:3000
 ```
 
 In development the Next.js dev server rewrites `/api` to the backend, so the browser uses the same relative URLs as in the Docker build.

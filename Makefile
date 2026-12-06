@@ -30,8 +30,9 @@ dev: ## Replay (:8700) + API (:8000) + UI (http://localhost:3000); Ctrl-C stops 
 dev-replay: ## Replay feed only (SPEED=10 for a 10x run)
 	python3 replay_server.py --speed $(SPEED)
 
+# --timeout-graceful-shutdown: an open SSE stream would otherwise hold every reload (see the Dockerfile).
 dev-backend: ## API only, with reload
-	cd backend && uv run uvicorn app.main:app --reload --port 8000
+	cd backend && uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 2
 
 dev-frontend: ## UI only (rewrites /api to :8000)
 	cd frontend && npm run dev

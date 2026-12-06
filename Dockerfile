@@ -30,4 +30,6 @@ ENV PATH="/app/.venv/bin:$PATH" \
     APP_STATIC_DIR=/app/static \
     APP_DATABASE_URL=sqlite+aiosqlite:////app/var/app.db
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# SSE streams never end by themselves, and uvicorn waits for open connections before it shuts down:
+# without a timeout, every connected browser would hold `docker compose stop` until the SIGKILL.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "2"]

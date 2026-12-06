@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -15,10 +16,14 @@ from app.exceptions.handlers import (
     validation_exception_handler,
 )
 from app.models import Base
+from app.pipeline.live import LiveState
 from app.runtime.broadcaster import Broadcaster
+from app.runtime.ingest import run_ingest
+from app.runtime.ticker import run_ticker
 from app.services.site import site_service
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -33,12 +38,36 @@ async def lifespan(app: FastAPI):
     # Static site, loaded once. The same zones will go to LiveState, so map and alarm check share one set of shapes.
     zones = site_service.load_zones(settings.data_dir)
     app.state.site = site_service.site_out(settings.data_dir, zones)
+    app.state.live = LiveState(
+        site_centre=site_service.centre(app.state.site),
+        track_timeout_ms=round(settings.track_timeout_s * 1000),
+    )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()  # ids of alarms committed but not yet published (see the ticker)
 
-    # Next: app.state.live = LiveState.load(settings), and the ingest + ticker tasks when ingest_enabled.
+    tasks: list[asyncio.Task] = []
+    if settings.ingest_enabled:
+        tasks = [
+            asyncio.create_task(run_ingest(settings, app.state.live), name="ingest"),
+            asyncio.create_task(run_ticker(settings, app.state), name="ticker"),
+        ]
+        for task in tasks:
+            task.add_done_callback(log_task_exit)
     yield
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     await engine.dispose()
+
+
+def log_task_exit(task: asyncio.Task) -> None:
+    """Both tasks loop forever, so any exit other than shutdown is a bug: make it loud, never silent."""
+    if task.cancelled():
+        return
+    if (error := task.exception()) is not None:
+        logger.error("task_failed", exc_info=error, extra={"task": task.get_name()})
+    else:
+        logger.error("task_exited", extra={"task": task.get_name()})
 
 
 def create_app() -> FastAPI:

@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     static_dir: Path = Path("static")        # the exported UI; absent in dev and tests
     history_window_s: int = 900              # the timeline's 15 minutes
     tick_interval_s: float = 1.0             # SSE publish + alarm persist cadence
+    track_timeout_s: float = 10.0            # a track silent this long is dropped (#13); placeholder
     ingest_enabled: bool = True              # off in API tests
 
 
@@ -113,6 +114,7 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
+  It takes plain values (site centre, track timeout), not `Settings`: `pipeline/` imports nothing from the app.
 - **Only the ingest task changes the picture**, through synchronous methods (`live.ingest(line)`). Handlers only
   read. The ticker reads too, with one exception: it removes alarm changes from the pending list once they are
   committed (also a synchronous call). Since a sync method never yields to the loop, nobody sees a half-applied
@@ -136,7 +138,8 @@ async def lifespan(app: FastAPI):
     app.state.session_factory = create_session_factory(engine)
     zones = site_service.load_zones(settings.data_dir)          # read once, shared by map and alarm check
     app.state.site = site_service.site_out(settings.data_dir, zones)
-    app.state.live = LiveState.load(settings, zones)
+    app.state.live = LiveState(site_centre=site_service.centre(app.state.site),
+                               track_timeout_ms=round(settings.track_timeout_s * 1000))
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
 
@@ -170,14 +173,24 @@ async def run_ingest(settings: Settings, live: LiveState) -> None:
                     async for line in response.aiter_lines():
                         backoff = 1.0        # reset on data, not on connect
                         live.ingest(line)
+                logger.warning("stream_ended")
             except httpx.HTTPError as e:
                 logger.warning("stream_disconnected", extra={"error": type(e).__name__})
+            except Exception:
+                logger.exception("ingest_failed")   # a bug, not bad data: log it, keep reading
             live.stream_disconnected()
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
 ```
 
-Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health` and the UI banner.
+Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds `/api/health`.
+
+- **A new connection starts a fresh picture.** `stream_connected()` clears the tracks, the dedup and revision keys
+  and the picture clock (counters stay). The tracks are stale after a gap anyway, and the source may have
+  restarted on another clock: a restarted replay server starts its recording over, and without the reset every
+  message would look late or duplicate and the picture would freeze.
+- **`Exception` is caught too.** The pipeline never raises on bad data, so anything else is a bug. Logging it and
+  reconnecting keeps a live picture; a dead ingest task would leave the operator a frozen one.
 
 The backoff resets when a line arrives. A feed that accepts the connection and closes it without sending data
 keeps backing off up to 30 s. The replay server does exactly that once the recording has ended; resetting on
@@ -185,7 +198,7 @@ connect would retry it every second forever.
 
 ### Ticker: persist, then publish
 
-Every `tick_interval_s` the ticker does three things in order: persist the pending alarm changes, publish the
+Every `tick_interval_s` the ticker does three things in order (only step 3 is built so far): persist the pending alarm changes, publish the
 alarms that changed, publish the `tracks` batch. Persisting per tick (not per message) keeps writes at ~1/s.
 
 ```python
@@ -216,8 +229,9 @@ async def tick(state: State) -> None:
         for alarm in alarms:
             state.broadcaster.publish("alarm", AlarmOut.model_validate(alarm))
 
-    # 3. Publish the picture.
-    state.broadcaster.publish("tracks", state.live.tracks_payload())
+    # 3. Publish the picture. The pipeline returns its own types; the picture service makes the API shape,
+    #    the same one GET /api/snapshot returns.
+    state.broadcaster.publish("tracks", picture_service.live(state.live))
 ```
 
 - **Publish after commit**, so a client never sees an alarm the DB doesn't have.
@@ -290,10 +304,16 @@ async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
             broadcaster.unsubscribe(queue)        # also runs when the client disconnects
 
     return StreamingResponse(stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store"})
+                             headers={"Cache-Control": "no-store, no-transform"})
 ```
 
 No `Last-Event-ID` replay: a reconnecting client re-reads the snapshot instead.
+
+- **`no-transform`**: a proxy that compresses the stream buffers it, and the browser receives nothing. The Next dev
+  rewrite gzips by default (found in the browser; `curl` without `--compressed` doesn't show it) and honours this.
+- **An SSE stream never ends by itself**, and uvicorn waits for open connections before it shuts down, before the
+  lifespan can close anything. So uvicorn runs with `--timeout-graceful-shutdown 2` (Makefile, Dockerfile);
+  without it every connected browser holds a reload or a `docker compose stop`.
 
 ## Serving the UI
 

@@ -3,6 +3,9 @@
 Why these choices: [`DECISIONS.md`](../DECISIONS.md). What the data looks like: [`data-notes.md`](data-notes.md)
 (issue numbers `#n` below refer to it).
 
+**The picture**: everything known to be on site at a given moment (objects, alarms, sensor health). **The
+picture clock** (`live.now_ms`) is the sensor time it stands at, never the wall clock.
+
 ## Overview
 
 ```
@@ -35,9 +38,9 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 
 | # | Stage | Responsibility | Handles |
 |---|---|---|---|
-| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone. | — |
+| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock). | — |
 | 2 | **Parse** | JSON decode; skip and count bad lines. Route `status` vs `detection`. | #1 |
-| 3 | **Validate / normalise** | Drop rows without a valid position; swap `lat`/`lon` back when swapped; convert `ts` to integer ms. | #2, #3, #4 |
+| 3 | **Validate / normalise** | Drop rows without a valid position; swap `lat`/`lon` back when that puts the point on site (within 10 km of the sensors' mean position); convert `ts` to integer ms. | #2, #3, #4 |
 | 4 | **Dedup** | Keep the first *valid* copy per `msg_id` (validation runs first). Bounded by a TTL. | #5 |
 | 5 | **Revision** | Highest `rev` per `(sensor, track_id, ts)` wins. | #6 |
 | 6 | **Track store** | Latest state per `(sensor, track_id)`, ordered by `ts`; a late message never moves a track backwards. Silent tracks expire, so a reused ID starts fresh. | #9, #13 |
@@ -55,7 +58,7 @@ recorded in `DECISIONS.md` as they are implemented.
 |---|---|---|
 | Current tracks, objects, sensor health | memory | live |
 | Object history (positions over time) | memory, ring buffer indexed by `ts` | last 15 min |
-| Dedup / revision keys | memory | TTL (minutes) |
+| Dedup / revision keys | memory | TTL: 5 min of picture time |
 | Alarms, acknowledgements | SQLite (WAL) | permanent |
 
 SQLite schema (initial):
@@ -72,17 +75,17 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
-| GET | `/api/snapshot?at=<ts>` | Objects (each with the alarms it is part of) and sensor health at `ts` (default: now). Used on connect and by the timeline. |
+| GET | `/api/snapshot?at=<ts>` | Objects (each with the alarms it is part of) and sensor health at `ts` (default: now). Used on connect and by the timeline. Built so far: the live picture, `{at_ms, objects}`, no `at`. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |
-| GET | `/api/health` | Stream connection state, counters (parsed, dropped, repaired, deduped). |
+| GET | `/api/health` | Sensor feed connection state, picture clock, data-quality counters (one per cleaning rule). |
 
 SSE events:
 
 | Event | When | Payload |
 |---|---|---|
-| `tracks` | every 1 s | objects with position, class, contributing sensors |
+| `tracks` | every 1 s | picture clock `at_ms`, objects with position, class, contributing sensors, last seen |
 | `alarm` | opened / updated / closed / acknowledged | full alarm record |
 | `sensor` | health changes | sensor id, state, last seen |
 
@@ -112,7 +115,8 @@ UI state (live/review mode, scrubber position, selection) stays in React state.
 ### Connection flow
 
 Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`. Every reconnect
-repeats the read, so a dropped connection never leaves a stale map.
+repeats the read, so a dropped connection never leaves a stale map. A backend that loses the *sensor* feed keeps
+the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner.
 
 **Known gap.** An event that arrives while the read is in flight is applied, then overwritten by the older
 response. `tracks` corrects itself within a second. A one-off alarm event (closed, acknowledged) stays stale

@@ -33,4 +33,8 @@ async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
         finally:
             broadcaster.unsubscribe(queue)  # also runs when the client disconnects
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+    # no-transform: a proxy that compresses the stream buffers it, and the browser gets nothing. The Next dev
+    # rewrite gzips by default and honours this; so does any well-behaved proxy on a real site.
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store, no-transform"}
+    )

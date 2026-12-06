@@ -3,9 +3,27 @@ import { useQuery } from "@tanstack/react-query"
 import { apiFetch } from "./fetcher"
 
 // Mirrors app/schemas/health.py (HealthOut) field for field.
+export type PipelineCounters = {
+  lines: number
+  unparseable: number
+  statuses: number
+  detections: number
+  invalid: number
+  off_site: number
+  ts_seconds: number
+  swapped: number
+  duplicates: number
+  superseded: number
+  out_of_order: number
+  expired: number
+}
+
 export type Health = {
   status: "ok"
   sse_clients: number
+  stream: { connected: boolean; connections: number } // the backend's sensor feed, not this page's SSE
+  picture_at_ms: number | null
+  counters: PipelineCounters
 }
 
 export const healthKeys = {

@@ -169,6 +169,8 @@ export type Alarm = {
   opened_at_ms: number
   last_seen_at_ms: number
   closed_at_ms: number | null
+  close_reason: "left" | "lost" | "interrupted" | null   // null while open
+  sensors: string[]                                       // every sensor that saw the object during the stay
   lat: number
   lon: number
   ack: Ack | null
@@ -362,9 +364,10 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
   sensor feed. The backend still sends `tracks` every second in that case, with an `at_ms` that no longer
   moves. So staleness is measured on the picture clock: if `at_ms` has not changed for 5 s
   (`Date.now() - freshAt`), the picture is stale, whatever `status` says. A stream that stops delivering events
-  trips the same check. Why 5 s and not less: `at_ms` follows the latest sensor time, which the 2 s heartbeats
-  often carry (detections arrive 0.3–5.5 s late), so it stands still for up to 2.0 s in normal operation; add
-  the 1 s tick and the banner's 1 s re-check.
+  trips the same check. Why 5 s: in normal operation `at_ms` moves every second, because the towers send
+  at 1 Hz and their clocks are trusted (it advanced on 1,197 of 1,197 one-second reads of the recording). The 5 s
+  leave room for the 1 s tick, the banner's 1 s re-check and a short stall on the network. It is also the limit
+  for one silent sensor.
 - **"Changed", not "greater".** The backend restarts its picture clock when its sensor feed reconnects (see
   backend-patterns, Ingest), so `at_ms` can go back. The stream opening also counts as fresh.
 - **Known gap:** an event that arrives while the re-read is in flight is applied and then overwritten by the
@@ -375,6 +378,14 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
 For an operator, a frozen map that looks live is the worst failure. Live-data problems are shown as a persistent
 banner over the map (`reconnecting`, or stale for N s), never as a toast that disappears. Live queries use
 `meta: { silentError: true }` so the central handler doesn't also toast them.
+
+### Sensor banner
+
+A sensor in state `booting` or `silent` gets a persistent banner as well: its name, its state and since when
+(`last_seen_ms`, as a duration on the picture clock). It clears when the sensor is `ok` again and needs no
+acknowledgement. The sensor's map marker changes with the state. In review mode the markers show the snapshot's
+sensor states. The banner always shows the live state, like the alarm list. When the whole picture is stale, the
+connection banner replaces it.
 
 ## Live and review mode
 
@@ -391,7 +402,10 @@ const picture = usePicture(reviewAtMs)
 - The slider range is `[live.at_ms − 15 min, live.at_ms]`. Round `T` to the second and debounce (~150 ms), so
   dragging doesn't fire a request per pixel and nearby positions share cache entries.
 - `isPlaceholderData` from `usePicture` drives a small "loading" hint on the timeline while the next frame loads.
-- A snapshot within a few seconds of now can still change (sensors deliver up to ~5 s late). Older ones don't.
+- A snapshot never changes once saved: it is what the system knew at that second, and late data does not
+  rewrite it. That is why past snapshots are cached for good.
+- In review, `alarm_ids` marks an object as alarmed at `T`. That alarm is drawn as acknowledged only when
+  `ack.acked_at_ms ≤ T`.
 
 ## Error handling: the server's words never reach the user
 
@@ -484,7 +498,11 @@ export function AlarmRow({ alarm, operator }: { alarm: Alarm; operator: string |
 }
 ```
 
-- `sortAlarms` is pure and tested: unacknowledged first, then oldest first (operators work through them in order).
+- `sortAlarms` is pure and tested: unacknowledged first, then oldest first by `opened_at_ms`, open and closed
+  mixed (operators work through them in order). Closed and acknowledged alarms come last.
+- A closed alarm shows its reason and closed time and keeps its ack button. A closed and acknowledged alarm is
+  filtered out once `live.at_ms − closed_at_ms` exceeds 15 minutes. The filter runs in the list as the clock
+  advances, because no event announces it. `GET /api/alarms` applies the same rule.
 - While loading, return a skeleton, never `null`.
 - Fetch where the data's owner is and pass props down. Two siblings calling the same hook means two owners of
   one piece of state.
@@ -552,6 +570,10 @@ react-leaflet on Leaflet.
   ```
 
 - Never order or subtract formatted times. Sorting, durations and the slider all work on epoch ms.
+- The ack time in the alarm list is `ack.acked_at_ms`, formatted like every other time. `ack.acked_at` is the
+  wall-clock audit record and is not shown.
+- Example to keep in a test: the fuel-store alarm opens at `02:59:15 GMT+2` and closes at `02:00:48 GMT+1`. Its
+  duration is 93 s.
 - "Since" durations are measured against the picture clock (`live.at_ms`), not `Date.now()`, so they stay right
   under a sped-up replay. They keep counting because `tracks` updates `at_ms` every second.
 
@@ -612,9 +634,11 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 `@babel/plugin-transform-runtime` is pinned to v7 in devDependencies: otherwise npm resolves an optional peer of
 `@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 
-- **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms`, `applyEvent` (on a real `QueryClient`),
-  the time formatters, `toastForError` (one case per status and error code).
+- **Pure functions first**: `upsertAlarm`, `upsertSensor`, `sortAlarms` (open and closed mixed, closed and
+  acknowledged last, the 15-minute filter), `applyEvent` (on a real `QueryClient`), the time formatters (an alarm
+  that opens at GMT+2 and closes at GMT+1 has a positive duration and sorts by epoch), `toastForError` (one case
+  per status and error code).
 - **Components that branch**: the alarm list (loading, empty, acked vs not), the connection banner (live,
-  reconnecting, stale). Mock the hook from `lib/api/<resource>.ts` (`vi.mock("@/lib/api/alarms")`), not `fetch`, and
+  reconnecting, stale), the sensor banner (ok, booting, silent). Mock the hook from `lib/api/<resource>.ts` (`vi.mock("@/lib/api/alarms")`), not `fetch`, and
   assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
   tests mock `components/map/site-map` and check it gets the site.

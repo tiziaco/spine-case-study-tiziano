@@ -83,7 +83,9 @@ class TrackStore:
         return None
 
     def expire(self, now_ms: EpochMs) -> None:
-        """Drop tracks silent, on the picture clock, for longer than the timeout."""
+        """Drop tracks silent, on the picture clock, for longer than the timeout. Called once per picture step with
+        the step's whole second (pipeline/live.py), so a track ends at the first step more than the timeout after
+        it was last seen: a 10 s timeout keeps it 10–11 s."""
         silent = [key for key, track in self._tracks.items() if now_ms - track.seen_ms > self._timeout_ms]
         for key in silent:
             del self._tracks[key]

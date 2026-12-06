@@ -74,9 +74,10 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(title="Site picture", lifespan=lifespan)
 
-    # Most specific first.
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    app.add_exception_handler(ServiceError, service_exception_handler)
+    # Most specific first. Starlette types every handler as taking any Exception, but only calls each one with
+    # the type it is registered for: the narrower signatures are safe, so pyright's error is silenced.
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # pyright: ignore[reportArgumentType]
+    app.add_exception_handler(ServiceError, service_exception_handler)  # pyright: ignore[reportArgumentType]
     app.add_exception_handler(Exception, global_exception_handler)
 
     app.include_router(api_router)  # /api/*

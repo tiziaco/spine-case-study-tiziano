@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { GeoJSON, Tooltip } from "react-leaflet"
 
 import type { Zone } from "@/lib/api/site"
@@ -6,7 +7,8 @@ import { messages } from "@/lib/messages"
 
 // Buffers first, so every zone is drawn on top of them. Leaflet leaves the hole in restricted-core
 // unfilled from the polygon's inner ring. Keyed by id and styled with constants: never rebuilt.
-export function ZoneLayer({ zones }: { zones: Zone[] }) {
+// Memoised, so the 1 Hz object updates in the same map don't re-render it.
+export const ZoneLayer = memo(function ZoneLayer({ zones }: { zones: Zone[] }) {
   return (
     <>
       {zones.map(
@@ -24,4 +26,4 @@ export function ZoneLayer({ zones }: { zones: Zone[] }) {
       ))}
     </>
   )
-}
+})

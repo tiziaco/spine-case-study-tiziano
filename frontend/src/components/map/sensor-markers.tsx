@@ -1,9 +1,11 @@
+import { memo } from "react"
 import { CircleMarker, Tooltip } from "react-leaflet"
 
 import type { Sensor } from "@/lib/api/site"
 import { sensorRadius, sensorStyle } from "@/lib/map-style"
 
-export function SensorMarkers({ sensors }: { sensors: Sensor[] }) {
+// Memoised, so the 1 Hz object updates in the same map don't re-render it.
+export const SensorMarkers = memo(function SensorMarkers({ sensors }: { sensors: Sensor[] }) {
   return sensors.map((sensor) => (
     <CircleMarker
       key={sensor.id}
@@ -16,4 +18,4 @@ export function SensorMarkers({ sensors }: { sensors: Sensor[] }) {
       </Tooltip>
     </CircleMarker>
   ))
-}
+})

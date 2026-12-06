@@ -1,6 +1,6 @@
 import type { PathOptions } from "leaflet"
 
-import type { SensorKind } from "@/lib/api/site"
+import type { ObjectClass, SensorKind } from "@/lib/api/site"
 
 // Leaflet path options, not Tailwind classes. Zones are amber so red stays free for alarms.
 
@@ -26,4 +26,16 @@ export const sensorRadius = 5
 export const sensorStyle: Record<SensorKind, PathOptions> = {
   camera: { color: "#1e3a8a", weight: 2, fillColor: "#3b82f6", fillOpacity: 1 },
   rf: { color: "#4c1d95", weight: 2, fillColor: "#8b5cf6", fillOpacity: 1 },
+}
+
+export const objectRadius = 6
+
+// By class, so the operator can tell a drone from a bird at a glance. One constant object per class: react-leaflet
+// only restyles a marker when its pathOptions object changes, so a 1 Hz update never restyles anything.
+export const objectStyle: Record<ObjectClass, PathOptions> = {
+  drone: { color: "#155e75", weight: 2, fillColor: "#06b6d4", fillOpacity: 0.9 },
+  person: { color: "#14532d", weight: 2, fillColor: "#22c55e", fillOpacity: 0.9 },
+  vehicle: { color: "#1f2937", weight: 2, fillColor: "#6b7280", fillOpacity: 0.9 },
+  bird: { color: "#78716c", weight: 1, fillColor: "#d6d3d1", fillOpacity: 0.8 },
+  unknown: { color: "#52525b", weight: 1, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.8 },
 }

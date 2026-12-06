@@ -1,13 +1,21 @@
+import { ConnectionBanner } from "@/components/connection/connection-banner"
 import { SiteMap } from "@/components/map/site-map"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useEventStream } from "@/lib/api/events"
 import { useHealth } from "@/lib/api/health"
+import { type PictureObject, usePicture } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
+
+const NO_OBJECTS: PictureObject[] = [] // one constant, so an empty picture is not a new array every render
 
 // The one screen: map | alarm panel, timeline bar, connection banner. Alarms and timeline are placeholders for now.
 export function OperatorScreen() {
   const health = useHealth()
+  // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
+  const stream = useEventStream({ enabled: site.isSuccess })
+  const picture = usePicture({ enabled: stream.status !== "connecting" })
   const status = health.isPending
     ? messages.status.checking
     : health.isSuccess
@@ -32,8 +40,14 @@ export function OperatorScreen() {
                 {messages.map.unavailable}
               </p>
             ) : (
-              <SiteMap site={site.data} />
+              <SiteMap site={site.data} objects={picture.data?.objects ?? NO_OBJECTS} />
             )}
+          </div>
+          {/* Above Leaflet's panes and controls (z-index up to 1000). */}
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-[1100] flex justify-center">
+            <div className="pointer-events-auto w-full max-w-xl">
+              <ConnectionBanner status={stream.status} freshAt={stream.freshAt} />
+            </div>
           </div>
         </section>
         <aside className="border-l p-4 text-muted-foreground">{messages.placeholders.alarms}</aside>

@@ -14,6 +14,11 @@ export const messages = {
   map: {
     unavailable: "The site map could not be loaded.",
     buffer: (zone: string, metres: number) => `${zone}: ${metres} m buffer`,
+    object: (objectClass: string, sensors: string[]) => `${objectClass} · seen by ${sensors.join(", ")}`,
+  },
+  connection: {
+    reconnecting: "Connection lost. The picture is not updating.",
+    stale: (seconds: number) => `No sensor data for ${seconds} s. The picture may be out of date.`,
   },
   placeholders: {
     alarms: "Alarms",

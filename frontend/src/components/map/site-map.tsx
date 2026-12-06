@@ -4,14 +4,17 @@ import { latLngBounds, type LatLngBounds } from "leaflet"
 import { useMemo } from "react"
 import { MapContainer, ScaleControl } from "react-leaflet"
 
+import type { PictureObject } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import { mapBackground } from "@/lib/map-style"
 
+import { ObjectMarkers } from "./object-markers"
 import { SensorMarkers } from "./sensor-markers"
 import { ZoneLayer } from "./zone-layer"
 
 // Vector layers only, no tile layer: the site is offline. Fitted to the site once, on mount.
-export function SiteMap({ site }: { site: Site }) {
+// Re-renders at 1 Hz with the objects; the zone and sensor layers are memoised on the site, so they don't.
+export function SiteMap({ site, objects }: { site: Site; objects: PictureObject[] }) {
   const bounds = useMemo(() => siteBounds(site), [site])
   return (
     <MapContainer
@@ -25,6 +28,7 @@ export function SiteMap({ site }: { site: Site }) {
       <ScaleControl imperial={false} />
       <ZoneLayer zones={site.zones} />
       <SensorMarkers sensors={site.sensors} />
+      <ObjectMarkers objects={objects} />
     </MapContainer>
   )
 }

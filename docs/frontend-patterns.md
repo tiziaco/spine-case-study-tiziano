@@ -97,8 +97,11 @@ export default config
   `next/font/local`.
 - **SSE through the dev rewrite.** Checked with `curl`: the rewrite holds the response headers until the first
   body byte, then streams. `EventSource` only opens on the headers, so the backend sends a `: connected` comment
-  as soon as a client subscribes. Event-by-event latency through the rewrite is checked once the ticker
-  publishes. Production has no proxy, so it is not affected.
+  as soon as a client subscribes. The rewrite also **gzips** the stream when the browser accepts it, and a
+  compressed stream is buffered: the browser got no events at all (`curl` without `--compressed` hides this).
+  The backend sends `Cache-Control: no-store, no-transform`, which the rewrite honours. Two more rewrite quirks:
+  a backend that dies uncleanly turns into a 500 (`EventSource` closes for good, the hook reopens it), and a
+  backend that shuts down gracefully keeps the browser's stream open until it exits. Production has no proxy.
 - **No `next/font/google`.** It downloads the font at build time, so an offline build would fail. The shadcn CLI
   adds Geist this way on `init`; it was replaced with a system font stack in `globals.css`.
 
@@ -212,10 +215,12 @@ export type PictureObject = {
   lat: number
   lon: number
   sensors: string[]
-  alarm_ids: string[]          // non-empty = draw as alarmed
+  last_seen_ms: number
+  alarm_ids: string[]          // non-empty = draw as alarmed (with alarms)
 }
 export type SensorHealth = { sensor: string; state: "ok" | "booting" | "silent"; last_seen_ms: number }
-export type Picture = { at_ms: number; objects: PictureObject[]; sensors: SensorHealth[] }
+// at_ms is null before the backend's first message; sensors come with sensor health
+export type Picture = { at_ms: number | null; objects: PictureObject[]; sensors: SensorHealth[] }
 
 export const pictureKeys = {
   all: ["picture"] as const,
@@ -224,10 +229,13 @@ export const pictureKeys = {
 }
 
 // at = null → live picture (kept current by SSE); at = T → snapshot from the backend's history.
-export function usePicture(atMs: number | null) {
+// `enabled`: the live picture is read only once the event stream is open (connection flow, below).
+// Built so far: the live picture only, as usePicture({ enabled }).
+export function usePicture(atMs: number | null, { enabled }: { enabled: boolean }) {
   return useQuery({
     queryKey: atMs === null ? pictureKeys.live : pictureKeys.at(atMs),
     queryFn: () => apiFetch<Picture>(atMs === null ? "/api/snapshot" : `/api/snapshot?at=${atMs}`),
+    enabled: atMs !== null || enabled,
     placeholderData: keepPreviousData,   // scrubbing keeps the last frame until the next arrives
     meta: atMs === null ? { silentError: true } : undefined,
   })
@@ -296,46 +304,69 @@ export function applyEvent(queryClient: QueryClient, event: ServerEvent) {
   }
 }
 
-export function useEventStream() {
+// enabled: open only once the site has loaded (connection flow).
+export function useEventStream({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>("connecting")
-  const [pictureAdvancedAt, setPictureAdvancedAt] = useState<number | null>(null)
-  const lastAtMs = useRef(0)
+  const [freshAt, setFreshAt] = useState<number | null>(null)   // wall time the picture last looked current
 
   useEffect(() => {
-    const source = new EventSource("/api/events")
-    source.onopen = () => {
-      setStatus("live")
-      // Subscribed first, then re-read, so a reconnect always ends with a fresh picture.
-      queryClient.invalidateQueries({ queryKey: pictureKeys.live })
-      queryClient.invalidateQueries({ queryKey: alarmKeys.all })
-    }
-    source.onerror = () => setStatus("reconnecting")   // EventSource retries by itself
-    for (const type of ["tracks", "alarm", "sensor"] as const) {
-      source.addEventListener(type, (e) => {
-        const event = { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent
-        applyEvent(queryClient, event)
-        if (event.type === "tracks" && event.data.at_ms > lastAtMs.current) {
-          lastAtMs.current = event.data.at_ms
-          setPictureAdvancedAt(Date.now())             // the picture clock moved: sensor data is flowing
-        }
-      })
-    }
-    return () => source.close()
-  }, [queryClient])
+    if (!enabled) return
+    let source: EventSource
+    let reopen: ReturnType<typeof setTimeout> | undefined
+    let lastAtMs: number | null | undefined
 
-  return { status, pictureAdvancedAt }
+    const open = () => {
+      source = new EventSource("/api/events")
+      source.onopen = () => {
+        setStatus("live")
+        setFreshAt(Date.now())
+        // Subscribed first, then re-read, so a reconnect always ends with a fresh picture.
+        queryClient.invalidateQueries({ queryKey: pictureKeys.live })
+        queryClient.invalidateQueries({ queryKey: alarmKeys.all })
+      }
+      source.onerror = () => {
+        setStatus("reconnecting")
+        if (source.readyState === EventSource.CLOSED) {      // an error status: EventSource gave up for good
+          source.close()
+          reopen = setTimeout(open, REOPEN_AFTER_MS)
+        }                                                    // otherwise it retries by itself
+      }
+      for (const type of ["tracks", "alarm", "sensor"] as const) {
+        source.addEventListener(type, (e) => {
+          const event = { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent
+          applyEvent(queryClient, event)
+          if (event.type === "tracks" && event.data.at_ms !== lastAtMs) {   // changed, not greater (below)
+            lastAtMs = event.data.at_ms
+            setFreshAt(Date.now())                          // the picture clock moved: sensor data is flowing
+          }
+        })
+      }
+    }
+    open()
+    return () => {
+      clearTimeout(reopen)
+      source.close()
+    }
+  }, [enabled, queryClient])
+
+  return { status, freshAt }
 }
 ```
 
-- `useEventStream` is called **once**, in `operator-screen.tsx`. Its result feeds the connection banner.
+- `useEventStream` is called **once**, in `operator-screen.tsx`. Its result feeds the connection banner, and
+  `status !== "connecting"` enables `usePicture`: site, then events, then the snapshot.
 - `EventSource` reconnects by itself after network errors, but gives up for good if the server answers with
-  an error status (`readyState === CLOSED`). Handle that case: close and open a new one after a delay.
+  an error status (`readyState === CLOSED`). The hook closes it and opens a new one after a delay.
 - **Connected is not the same as up to date.** The SSE connection can be fine while the backend has lost the
   sensor feed. The backend still sends `tracks` every second in that case, with an `at_ms` that no longer
-  moves. So staleness is measured on the picture clock: if `at_ms` has not advanced for ~3 s
-  (`Date.now() - pictureAdvancedAt`), the picture is stale, whatever `status` says. A stream that stops
-  delivering events trips the same check.
+  moves. So staleness is measured on the picture clock: if `at_ms` has not changed for 5 s
+  (`Date.now() - freshAt`), the picture is stale, whatever `status` says. A stream that stops delivering events
+  trips the same check. Why 5 s and not less: `at_ms` follows the latest sensor time, which the 2 s heartbeats
+  often carry (detections arrive 0.3–5.5 s late), so it stands still for up to 2.0 s in normal operation; add
+  the 1 s tick and the banner's 1 s re-check.
+- **"Changed", not "greater".** The backend restarts its picture clock when its sensor feed reconnects (see
+  backend-patterns, Ingest), so `at_ms` can go back. The stream opening also counts as fresh.
 - **Known gap:** an event that arrives while the re-read is in flight is applied and then overwritten by the
   older response. See "Connection flow" in `architecture.md`.
 
@@ -495,10 +526,12 @@ react-leaflet on Leaflet.
 - Import `leaflet/dist/leaflet.css` once, in `site-map.tsx`. It is package CSS, so it stays with the map rather
   than in `styles/`.
 - **Static layers render once.** Zones (with their buffers) and sensors come from `useSite()`; give the layers a
-  stable `key` and memoise their style, so a 1 Hz update never rebuilds them. Leaflet draws polygon holes from
+  stable `key`, memoise their style, and wrap the layer components in `memo`, so the 1 Hz object update that
+  re-renders `SiteMap` never re-renders or rebuilds them. Leaflet draws polygon holes from
   the GeoJSON inner ring natively.
-- **Objects are keyed by `id`.** A position change then moves the existing marker instead of remounting it.
-  `CircleMarker` keeps the cost low with dozens of objects.
+- **Objects are keyed by `id`.** A position change then moves the existing marker (`setLatLng`) instead of
+  remounting it, and one constant style object per class means it is never restyled. `CircleMarker` keeps the
+  cost low with dozens of objects. Checked in the browser: the same SVG nodes survive the updates and move.
 - All colours and styles come from `lib/map-style.ts` (by class, alarmed or not, zone vs buffer), so the map and
   the alarm list agree. They are Leaflet path options, not Tailwind classes.
 - Clicking an alarm in the list pans to its position; that's the only map ↔ list coupling.

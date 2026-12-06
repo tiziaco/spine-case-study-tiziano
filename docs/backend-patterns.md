@@ -22,19 +22,19 @@ backend/
     pipeline/                # pure domain logic: no I/O, no DB, no asyncio
       parse.py               # line → message, bad lines counted
       clean.py               # validate, repair, dedup, revisions
-      tracks.py              # track store + 15-min history buffer
-      correlate.py           # sensor tracks → objects
+      tracks.py              # track store: latest state per (sensor, track_id), expiry after the timeout
+      correlate.py           # sensor tracks → objects (same class, distance gate), fused position
       zones.py               # build_zones (buffers in UTM 32N) + point-in-zone, from parsed GeoJSON
-      alarms.py              # alarm state machine → AlarmChange
-      health.py              # sensor liveness
-      live.py                # LiveState: wires the stages, owns all in-memory state
+      alarms.py              # alarm state machine (3 s inside to open, 5 s outside to close) → AlarmChange
+      health.py              # sensor state: ok / booting / silent after 5 s
+      live.py                # LiveState: wires the stages, owns all in-memory state, saves one picture per picture-clock second
     services/
       alarms/                # service.py, repository.py, exceptions.py, __init__.py
       picture/               # snapshot at T from LiveState + active alarms; no repository
       site/                  # startup: reads site.geojson + sensors.json, builds SiteOut; no repository
     runtime/
       ingest.py              # stream reader, reconnect loop
-      ticker.py              # 1 Hz: persist alarm changes, publish SSE
+      ticker.py              # 1 Hz, wall clock: persist alarm changes, publish SSE
       broadcaster.py         # SSE fan-out
     api/
       deps.py                # DbSession, Live, Site, Broadcaster, ChangedAlarms dependencies
@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     static_dir: Path = Path("static")        # the exported UI; absent in dev and tests
     history_window_s: int = 900              # the timeline's 15 minutes
     tick_interval_s: float = 1.0             # SSE publish + alarm persist cadence
-    track_timeout_s: float = 10.0            # a track silent this long is dropped (#13); placeholder
+    track_timeout_s: float = 10.0            # a track silent this long is dropped (#13); 1.6 s above the worst first-copy lag (8.4 s)
     ingest_enabled: bool = True              # off in API tests
 
 
@@ -97,15 +97,23 @@ def get_settings() -> Settings:
     return Settings()
 ```
 
+Decided values that still need a setting: correlation gates (150 m drone and bird, 50 m the rest), fusion
+freshness (3 s), open after 3 s, close after 5 s, sensor silent after 5 s, sensors whose clock is not trusted
+(`rf-2`).
+
 ## Time
 
 - **Domain time is sensor time**: `ts` as integer epoch milliseconds (`EpochMs = int`), everywhere in
   `pipeline/`, in alarm columns and in API payloads.
-- **"Now" is the picture clock**: `live.now_ms`, the latest sensor time processed. Never `datetime.now()` in
-  domain code. Under `--speed 10`, wall time would make the 15-minute window and every "since" wrong, and tests
-  would stop being deterministic.
+- **"Now" is the picture clock**: `live.now_ms`, the latest timestamp from a sensor with a trusted clock. `rf-2`
+  never moves it. Never `datetime.now()` in domain code. Under `--speed 10`, wall time would make the 15-minute
+  window and every "since" wrong, and tests would stop being deterministic.
 - **Wall-clock time only for real-world facts**: the moment an operator acknowledged. An ack stores both:
-  `acked_at` (UTC wall clock, the audit record) and `acked_at_ms` (picture clock, to place it on the timeline).
+  `acked_at` (UTC wall clock, the audit record) and `acked_at_ms` (picture clock: places the ack on
+  the timeline, and is the ack time the alarm list shows).
+- **Rules that count seconds count picture-clock seconds, inside the pipeline**: zone checks, alarm open and
+  close, sensor silence, picture saves. The ticker's wall-clock second is a publish cadence only. At `--speed 10`
+  a wall-clock save would keep one picture per 10 s of site time.
 - SQLite returns `DateTime(timezone=True)` without tzinfo: store UTC, attach `timezone.utc` on read.
 
 ## Live state and concurrency
@@ -194,6 +202,10 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
+- **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time, at process
+  start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still there, a new alarm opens
+  2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too, so an old alarm can
+  never point at a new object.
 - **`Exception` is caught too, per line.** The pipeline never raises on bad data, so anything else is a bug. The
   line is logged and skipped and reading goes on: a reconnect would reset the picture and lose what is sent
   meanwhile. The outer handler catches bugs outside the pipeline and reconnects; a dead ingest task would leave
@@ -247,6 +259,8 @@ async def tick(state: State) -> None:
 - **The ticker is the only publisher of `alarm` events.** Anything else that changes an alarm (the ack route)
   adds the id to `app.state.changed_alarms` after its commit, and the ticker publishes it on the next tick. With
   one publisher, two writers can never send the same alarm out of order.
+- **The ticker decides nothing.** Zone checks, alarm changes and picture saves happen in the pipeline. The ticker
+  persists and publishes what is pending.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
@@ -366,6 +380,8 @@ class Alarm(Base):
     opened_at_ms: Mapped[int]
     last_seen_at_ms: Mapped[int]
     closed_at_ms: Mapped[int | None]
+    close_reason: Mapped[str | None]                     # left / lost / interrupted
+    sensors: Mapped[list[str]] = mapped_column(JSON)     # every sensor that saw the object during the stay
     lat: Mapped[float]
     lon: Mapped[float]
     ack: Mapped["Ack | None"] = relationship(lazy="joined")   # always loaded with the alarm
@@ -408,6 +424,8 @@ class AlarmService:
 ```
 
 A closed alarm can still be acknowledged: the object left, but the operator still has to say they saw it.
+Closing never acknowledges, and acknowledging never closes. `GET /api/alarms` drops an alarm 15 minutes of picture
+clock after it closed, once it is acknowledged.
 
 The route does not publish. It hands the alarm id to the ticker **after** the commit, with a background task
 (it runs after the response, and so after the session dependency has committed):
@@ -590,8 +608,12 @@ pytest + pytest-asyncio.
 - **Pipeline stages**: unit tests with hand-written messages for each data issue in `data-notes.md`
   (swapped lat/lon, duplicate with the broken copy first, `rev: 1`, track ID reuse, the zone hole, the buffer).
 - **Replay end-to-end**: feed `data/replay.txt` through `LiveState` in arrival order, synchronously: no HTTP, no
-  sleeping. Assert the alarms opened against the ground-truth intrusions table in `data-notes.md` (zone, class,
-  start within a tolerance) and that each intrusion opens exactly one alarm, not one per sensor.
+  sleeping. Assert exactly 8 alarms against the "alarm (s)" column of the intrusions table in `data-notes.md`
+  (zone, class, opened time within a tolerance, close reason): seven close as `left`, the 538 s person as `lost`.
+  Assert none for the hovering drone, the grazing drone, or any `unknown`, `bird` or `vehicle`.
+- **Constructed input**, for cases the recording does not contain: two intruders in one zone; one object in two
+  zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; a drone with
+  no RF; the only sensor on an intruder going silent; a restart with an alarm open.
 - **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`, and `LiveState`
   built in a fixture from a slice of the replay. Call routes with `httpx.AsyncClient(transport=ASGITransport(app))`.
 

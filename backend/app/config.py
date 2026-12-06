@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # Sensors whose clock never moves the picture clock, DECISIONS.md "Which clock drives the picture".
     # Set as a JSON list: APP_UNTRUSTED_CLOCK_SENSORS='["rf-2"]'; '[]' trusts every sensor.
     untrusted_clock_sensors: frozenset[str] = frozenset({"rf-2"})
+    # Alarm rules, DECISIONS.md "When an alarm opens" and "When an alarm closes": consecutive 1 s checks.
+    alarm_open_checks: int = 3  # inside, to open
+    alarm_close_checks: int = 5  # outside, to close as `left`
     ingest_enabled: bool = True  # off in API tests
 
 

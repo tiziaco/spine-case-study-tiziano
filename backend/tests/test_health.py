@@ -13,3 +13,4 @@ async def test_health(client: httpx.AsyncClient) -> None:
     assert body["stream"] == {"connected": False, "connections": 0}  # ingest is disabled in tests
     assert body["picture_at_ms"] is None
     assert body["counters"]["lines"] == 1 and body["counters"]["unparseable"] == 1
+    assert body["counters"]["alarm_changes_rejected"] == 0

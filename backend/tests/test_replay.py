@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app.pipeline.alarms import AlarmChange
 from app.pipeline.clean import Counters, distance_m
 from app.pipeline.live import LiveState, Picture
 from app.pipeline.zones import Zone, zones_at
@@ -32,14 +33,16 @@ class Replayed:
     pictures: dict[int, Picture]  # one per step, by seconds into the replay
     rf2_lines: int  # lines from rf-2...
     rf2_moves: int  # ...and how many of them moved the picture clock
+    raised: dict[str, int]  # alarm id -> the second of the step that first queued it
 
 
 @pytest.fixture(scope="module")
 def replayed(data_dir: Path) -> Replayed:
     zones = site_service.load_zones(data_dir)
     centre = site_service.centre(site_service.site_out(data_dir, zones))
-    live = live_state(site_centre=centre)
+    live = live_state(site_centre=centre, zones=zones)
     pictures: dict[int, Picture] = {}
+    raised: dict[str, int] = {}
     kept, rf2_lines, rf2_moves = live.picture, 0, 0
     for raw in (data_dir / "replay.txt").read_text().splitlines():
         message = raw.partition("\t")[2]  # <arrival seconds>\t<message>, as the replay server sends it
@@ -51,8 +54,11 @@ def replayed(data_dir: Path) -> Replayed:
         if live.picture is not kept:  # a step ran: the picture is replaced whole
             kept = live.picture
             assert kept.at_ms is not None
-            pictures[(kept.at_ms - T0) // 1000] = kept
-    return Replayed(live, zones, centre, pictures, rf2_lines, rf2_moves)
+            second = (kept.at_ms - T0) // 1000
+            pictures[second] = kept
+            for change in live.pending_alarm_changes():  # nothing is dropped here: every alarm ever raised
+                raised.setdefault(change.alarm_id, second)
+    return Replayed(live, zones, centre, pictures, rf2_lines, rf2_moves, raised)
 
 
 def inside(replayed: Replayed, zone_id: str, cls: str, second: int) -> list[str]:
@@ -118,3 +124,45 @@ def test_the_near_miss_drones_are_never_inside(replayed: Replayed, zone_id: str,
 def test_about_470_objects(replayed: Replayed) -> None:
     ids = {o.id for p in replayed.pictures.values() for o in p.objects}
     assert len(ids) == pytest.approx(470, abs=15)  # a guide from the design's simulation, not an exact count
+
+
+ALARMS = [  # the "Done when" table: zone, class, opened and closed in seconds into the replay, reason
+    ("restricted-core", "drone", 131, 153, "left"),
+    ("restricted-core", "drone", 301, 320, "left"),
+    ("restricted-core", "person", 394, 457, "left"),
+    ("restricted-core", "person", 538, 600, "lost"),
+    ("fuel-store", "person", 555, 648, "left"),
+    ("north-approach", "drone", 676, 700, "left"),
+    ("north-approach", "drone", 810, 829, "left"),
+    ("north-approach", "drone", 950, 967, "left"),
+]
+
+
+def alarms(replayed: Replayed) -> list[AlarmChange]:
+    return sorted(replayed.live.pending_alarm_changes(), key=lambda a: a.opened_at_ms)
+
+
+def test_exactly_the_eight_alarms(replayed: Replayed) -> None:
+    got = [(a.zone_id, a.object_class, a.opened_at_ms, a.closed_at_ms, a.close_reason) for a in alarms(replayed)]
+    assert got == [(z, c, T0 + o * 1000, T0 + x * 1000, reason) for z, c, o, x, reason in ALARMS]
+
+
+def test_each_alarm_is_raised_two_seconds_after_it_opened(replayed: Replayed) -> None:
+    assert [replayed.raised[a.alarm_id] for a in alarms(replayed)] == [opened + 2 for _, _, opened, _, _ in ALARMS]
+
+
+def test_each_alarm_is_on_the_object_of_its_stay(replayed: Replayed) -> None:
+    for a, (zone_id, cls, opened, _, _) in zip(alarms(replayed), ALARMS, strict=True):
+        assert [a.object_id] == inside(replayed, zone_id, cls, opened)
+
+
+def test_no_alarm_for_the_near_misses_or_the_classes_no_zone_lists(replayed: Replayed) -> None:
+    # The drone hovering in the hole (1011–1089 s) and the one passing north-approach (1023–1045 s).
+    assert all(a.opened_at_ms < T0 + 1_000_000 for a in alarms(replayed))
+    assert {a.object_class for a in alarms(replayed)} == {"drone", "person"}
+
+
+def test_a_drone_with_no_rf_lists_towers_only(replayed: Replayed) -> None:
+    by_opened = {(a.opened_at_ms - T0) // 1000: a.sensors for a in alarms(replayed)}
+    assert by_opened[676] == by_opened[810] == ("tower-e", "tower-n", "tower-w")
+    assert {"rf-1", "rf-2"} <= set(by_opened[950])

@@ -11,14 +11,20 @@ behave the same as a live feed.
 The picture is built once per second of that clock, by one step, when the clock enters a new whole second. A
 step sees what arrived before the line that moved the clock into its second, and is stamped with the whole
 second. Between steps, `picture` is the last one built: what the map shows and what later checks will run on.
+
+Each step also runs the alarm rules. Their changes wait in a pending store, the latest one per alarm, until the
+ticker (runtime/ticker.py) has committed them and drops them.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.pipeline.alarms import AlarmChange, AlarmRules
 from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
 from app.pipeline.correlate import Correlator, LiveObject
 from app.pipeline.parse import parse_line
 from app.pipeline.tracks import TrackStore
+from app.pipeline.zones import Zone
 
 # A ts further ahead of the picture clock than this is a broken sensor clock, not a gap in the feed: a feed
 # silent for longer than the 10 s read timeout (runtime/ingest.py) reconnects, and that resets the clock. Normal
@@ -43,6 +49,9 @@ class LiveState:
         fusion_fresh_ms: EpochMs,
         untrusted_clock_sensors: frozenset[str],
         id_token: str,
+        zones: Sequence[Zone],
+        alarm_open_checks: int,
+        alarm_close_checks: int,
     ) -> None:
         self.counters = Counters()  # cumulative: survive stream reconnects
         self.connected = False  # the sensor feed, as last reported by the ingest task
@@ -58,8 +67,26 @@ class LiveState:
             fresh_ms=fusion_fresh_ms,
             id_token=id_token,
         )
+        self._alarms = AlarmRules(
+            zones, open_checks=alarm_open_checks, close_checks=alarm_close_checks, id_token=id_token
+        )
+        # The latest change per alarm id, until the ticker has committed it. A change is the alarm's whole state,
+        # so a newer one replaces an older one: one write per changed alarm per tick, at any replay speed.
+        self._pending: dict[str, AlarmChange] = {}
         self.picture = Picture(None, ())  # replaced whole by each step, never changed in place
         self._reset_pending = False
+
+    def pending_alarm_changes(self) -> list[AlarmChange]:
+        """A copy, in the order the alarms were first queued."""
+        return list(self._pending.values())
+
+    def drop_alarm_change(self, change: AlarmChange, *, rejected: bool = False) -> None:
+        """The ticker's one mutation, after its commit: remove the change, unless a newer one replaced it while
+        the ticker awaited (that one still has to be written). `rejected`: the database refused it for good."""
+        if self._pending.get(change.alarm_id) is change:
+            del self._pending[change.alarm_id]
+        if rejected:
+            self.counters.alarm_changes_rejected += 1
 
     # Mutations: the ingest task only.
 
@@ -109,6 +136,7 @@ class LiveState:
         self.connected = False
 
     def _reset(self) -> None:
+        self._queue(self._alarms.interrupt())  # first: closes the open alarms at their last seen time
         self._reset_pending = False
         self.now_ms = None
         self.picture = Picture(None, ())
@@ -138,4 +166,9 @@ class LiveState:
     def _step(self, at_ms: EpochMs) -> None:
         self._tracks.expire(at_ms)
         self.picture = Picture(at_ms, self._correlator.objects(self._tracks.tracks(), at_ms))
-        # Later branches add here, in order: the zone check, the alarm rules, the sensor check, the picture save.
+        self._queue(self._alarms.step(self.picture.objects, at_ms))
+        # Still to come, in order: the sensor check, the picture save.
+
+    def _queue(self, changes: list[AlarmChange]) -> None:
+        for change in changes:
+            self._pending[change.alarm_id] = change

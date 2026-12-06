@@ -2,9 +2,11 @@
 
 import json
 
+from app.pipeline.alarms import AlarmChange
 from app.pipeline.clean import Cleaner, Counters, Detection
 from app.pipeline.correlate import LiveObject
 from app.pipeline.live import LiveState
+from app.pipeline.zones import build_zones
 
 T0 = 1_792_889_400_000  # the recording's first heartbeat, epoch ms
 SITE_CENTRE = (48.3110, 11.9185)  # near restricted-core
@@ -50,6 +52,9 @@ def zone_feature(zone_id: str, classes: list[str], west: float, south: float, ea
     }
 
 
+YARD = build_zones({"features": [zone_feature("yard", ["person"], 11.9170, 48.3100, 11.9190, 48.3110)]})  # ON_SITE
+
+
 def cleaned(line: str) -> Detection:
     """One detection line through a fresh cleaner, which must keep it."""
     d = Cleaner(SITE_CENTRE, Counters()).detection(json.loads(line))
@@ -67,6 +72,9 @@ def live_state(**overrides: object) -> LiveState:
         fusion_fresh_ms=3000,
         untrusted_clock_sensors=frozenset({"rf-2"}),
         id_token="test",
+        zones=(),
+        alarm_open_checks=3,
+        alarm_close_checks=5,
     )
     return LiveState(**(defaults | overrides))
 
@@ -76,3 +84,11 @@ def next_step(live: LiveState) -> tuple[LiveObject, ...]:
     assert live.now_ms is not None
     live.ingest(status(ts=live.now_ms - live.now_ms % 1000 + 1000))
     return live.picture.objects
+
+
+def open_alarm(live: LiveState) -> AlarmChange:
+    """One person in YARD for four seconds of feed: the steps at 1, 2 and 3 s open one alarm. Its pending change."""
+    for s in range(4):
+        live.ingest(detection(f"n-{s}", ts=T0 + s * 1000))
+    [change] = live.pending_alarm_changes()
+    return change

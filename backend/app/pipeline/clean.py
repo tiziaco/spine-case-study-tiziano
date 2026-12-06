@@ -57,6 +57,7 @@ class Counters:
     future_ts: int = 0  # ts more than MAX_AHEAD_MS ahead of the picture clock (pipeline/live.py): dropped
     no_clock: int = 0  # detections from an untrusted-clock sensor before a trusted one started the clock: skipped
     expired: int = 0  # #13 tracks dropped after being silent too long
+    alarm_changes_rejected: int = 0  # alarm changes the database refused for good: dropped (runtime/ticker.py)
 
 
 @dataclass(frozen=True, slots=True)

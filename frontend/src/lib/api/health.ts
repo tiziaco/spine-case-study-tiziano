@@ -18,6 +18,7 @@ export type PipelineCounters = {
   future_ts: number
   no_clock: number
   expired: number
+  alarm_changes_rejected: number // alarm changes the database refused for good: dropped (runtime/ticker.py)
 }
 
 export type Health = {

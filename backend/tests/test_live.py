@@ -3,7 +3,7 @@
 import pytest
 
 from app.pipeline.live import LiveState, Picture
-from tests.lines import ON_SITE, T0, TIMEOUT_MS, detection, live_state, next_step, status
+from tests.lines import ON_SITE, T0, TIMEOUT_MS, YARD, detection, live_state, next_step, open_alarm, status
 
 RF2 = dict(sensor="rf-2", track_id="RF-2-1", cls="drone", pos_sigma_m=8.0)
 
@@ -178,3 +178,56 @@ def test_a_ts_far_ahead_of_the_clock_is_dropped(live: LiveState, line: str) -> N
     assert live.counters.future_ts == 1
     live.ingest(status(ts=T0 + 60_000))  # up to 60 s ahead is accepted
     assert live.now_ms == T0 + 60_000
+
+
+@pytest.fixture
+def guarded() -> LiveState:
+    return live_state(zones=YARD)
+
+
+def test_three_checks_inside_a_zone_queue_one_open_alarm(guarded: LiveState) -> None:
+    change = open_alarm(guarded)
+    assert (change.alarm_id, change.zone_id, change.object_id) == ("test-a1", "yard", guarded.picture.objects[0].id)
+    assert (change.opened_at_ms, change.last_seen_at_ms, change.closed_at_ms) == (T0 + 1000, T0 + 2000, None)
+
+
+def test_the_pending_store_keeps_the_latest_change_per_alarm(guarded: LiveState) -> None:
+    open_alarm(guarded)
+    guarded.ingest(detection("n-4", ts=T0 + 4000))  # the step at 4 s sees the detection of 3 s
+    [change] = guarded.pending_alarm_changes()
+    assert change.last_seen_at_ms == T0 + 3000
+
+
+def test_a_change_replaced_while_it_was_being_committed_stays_pending(guarded: LiveState) -> None:
+    committed = open_alarm(guarded)
+    guarded.ingest(detection("n-4", ts=T0 + 4000))  # a newer change, queued during the ticker's await
+    guarded.drop_alarm_change(committed)
+    [newer] = guarded.pending_alarm_changes()
+    assert newer.last_seen_at_ms == T0 + 3000
+    guarded.drop_alarm_change(newer)
+    assert guarded.pending_alarm_changes() == []
+
+
+def test_a_rejected_change_is_dropped_and_counted(guarded: LiveState) -> None:
+    guarded.drop_alarm_change(open_alarm(guarded), rejected=True)
+    assert guarded.pending_alarm_changes() == [] and guarded.counters.alarm_changes_rejected == 1
+
+
+def test_a_feed_reconnect_interrupts_the_open_alarm_on_its_first_line(guarded: LiveState) -> None:
+    guarded.drop_alarm_change(open_alarm(guarded))  # as if the ticker had stored it
+    guarded.stream_disconnected()
+    guarded.stream_connected()
+    assert guarded.pending_alarm_changes() == []  # nothing until the connection delivers a line
+    guarded.ingest(status(ts=T0))
+    [closed] = guarded.pending_alarm_changes()
+    assert (closed.alarm_id, closed.closed_at_ms, closed.close_reason) == ("test-a1", T0 + 2000, "interrupted")
+    guarded.drop_alarm_change(closed)
+    assert open_alarm(guarded).alarm_id == "test-a2"  # still there: a new alarm, on a new object
+
+
+def test_a_connection_that_sends_nothing_interrupts_nothing(guarded: LiveState) -> None:
+    guarded.drop_alarm_change(open_alarm(guarded))
+    guarded.stream_disconnected()
+    guarded.stream_connected()
+    guarded.stream_disconnected()
+    assert guarded.pending_alarm_changes() == []

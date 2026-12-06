@@ -7,6 +7,7 @@ def test_the_decided_values_are_the_defaults() -> None:
     s = Settings()
     assert (s.correlation_gate_airborne_m, s.correlation_gate_ground_m, s.fusion_fresh_s) == (150.0, 50.0, 3.0)
     assert s.untrusted_clock_sensors == frozenset({"rf-2"})
+    assert (s.alarm_open_checks, s.alarm_close_checks) == (3, 5)
 
 
 def test_untrusted_sensors_are_set_as_a_json_list(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)  # no migrations: two tables, created on start
 
     app.state.session_factory = create_session_factory(engine)
-    # Static site, loaded once. The same zones will go to LiveState, so map and alarm check share one set of shapes.
+    # Static site, loaded once. The same zones go to LiveState, so map and alarm check share one set of shapes.
     zones = site_service.load_zones(settings.data_dir)
     app.state.site = site_service.site_out(settings.data_dir, zones)
     app.state.live = LiveState(
@@ -46,7 +46,10 @@ async def lifespan(app: FastAPI):
         gate_ground_m=settings.correlation_gate_ground_m,
         fusion_fresh_ms=round(settings.fusion_fresh_s * 1000),
         untrusted_clock_sensors=settings.untrusted_clock_sensors,
-        id_token=secrets.token_hex(4),  # makes object ids unique across restarts: `<token>-<n>`
+        id_token=secrets.token_hex(4),  # makes object and alarm ids unique across restarts: `<token>-<n>`
+        zones=zones,
+        alarm_open_checks=settings.alarm_open_checks,
+        alarm_close_checks=settings.alarm_close_checks,
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()  # ids of alarms committed but not yet published (see the ticker)

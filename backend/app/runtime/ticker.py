@@ -6,7 +6,8 @@
 
 Publish after commit, so a client never sees an alarm the database does not have. The ticker is the only
 publisher of `alarm` events: the ack route hands its id over through `changed_alarms`. Publishing never blocks:
-the broadcaster drops a client that can't keep up.
+the broadcaster drops a client that can't keep up. A failed step never stops the next: the picture goes out
+every tick, so a database problem never looks like a stale sensor feed.
 """
 
 import asyncio
@@ -43,15 +44,18 @@ async def tick(state: State) -> None:
         state.live.drop_alarm_change(change)  # committed; a newer change queued meanwhile stays
         state.changed_alarms.add(change.alarm_id)
 
-    # 2. Publish every alarm whose row changed, read back from the DB.
-    ids, state.changed_alarms = state.changed_alarms, set()
+    # 2. Publish every alarm whose row changed, read back from the DB. The ack route holds this same set object,
+    #    so empty it in place: a new set would leave a late ack id in one nobody reads.
+    ids = set(state.changed_alarms)
+    state.changed_alarms.clear()
     if ids:
         try:
             async with transaction(state.session_factory) as session:
                 alarms = await alarm_service.get_many(session, ids)
         except Exception:
-            state.changed_alarms |= ids  # not published: try again next tick
-            raise
+            logger.exception("alarm_publish_failed", extra={"alarm_ids": sorted(ids)})
+            state.changed_alarms |= ids  # not published: try again next tick, but still publish the picture
+            alarms = []
         for alarm in alarms:
             state.broadcaster.publish("alarm", AlarmOut.model_validate(alarm))
 

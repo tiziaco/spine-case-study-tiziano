@@ -268,15 +268,17 @@ async def tick(state: State) -> None:
         state.live.drop_alarm_change(change)                 # committed
         state.changed_alarms.add(change.alarm_id)
 
-    # 2. Publish every alarm whose row changed, read back from the DB.
-    ids, state.changed_alarms = state.changed_alarms, set()
+    # 2. Publish every alarm whose row changed, read back from the DB. Emptied in place: the ack route holds this set.
+    ids = set(state.changed_alarms)
+    state.changed_alarms.clear()
     if ids:
         try:
             async with transaction(state.session_factory) as session:
                 alarms = await alarm_service.get_many(session, ids)
         except Exception:
+            logger.exception("alarm_publish_failed", extra={"alarm_ids": sorted(ids)})
             state.changed_alarms |= ids                      # not published: try again next tick
-            raise
+            alarms = []                                      # ...but still publish the picture
         for alarm in alarms:
             state.broadcaster.publish("alarm", AlarmOut.model_validate(alarm))
 
@@ -294,6 +296,10 @@ async def tick(state: State) -> None:
 - **The ticker is the only publisher of `alarm` events.** Anything else that changes an alarm (the ack route)
   adds the id to `app.state.changed_alarms` after its commit, and the ticker publishes it on the next tick. With
   one publisher, two writers can never send the same alarm out of order.
+- **`changed_alarms` is one set object for the whole process.** The ack route's dependency hands it the set
+  when the request starts, and the id goes in after the commit, maybe after a tick. So the ticker empties the set
+  in place and never assigns a new one: a new set would leave that id where nobody reads it, and the ack would
+  never reach the other screens.
 - **The ticker decides nothing.** Zone checks, alarm changes and picture saves happen in the pipeline. The ticker
   persists and publishes what is pending.
 - **Sensor state changes need a publisher too.** A sensor that turns silent sends nothing, so the pipeline's
@@ -304,6 +310,9 @@ async def tick(state: State) -> None:
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
   would block every alarm queued behind it.
+- **A failed step never stops the next.** If the read-back fails, the ids go back for the next tick and the
+  picture still goes out. Otherwise a database problem would freeze the map and show the stale-feed banner while
+  the sensor feed is fine.
 - The loop around `tick` catches `Exception`, logs it and continues. `CancelledError` is not an `Exception`, so
   shutdown still works.
 

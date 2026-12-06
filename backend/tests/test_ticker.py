@@ -116,11 +116,24 @@ async def test_a_change_the_database_refuses_for_good_is_dropped_and_counted(sta
 
 async def test_alarms_that_could_not_be_read_back_are_published_on_a_later_tick(state: State, monkeypatch) -> None:
     open_alarm(state.live)
+    queue = state.broadcaster.subscribe()
     with monkeypatch.context() as patched:
         patched.setattr(alarm_service, "get_many", AsyncMock(side_effect=OperationalError("", {}, Exception("locked"))))
-        with pytest.raises(OperationalError):
-            await tick(state)
-    assert state.changed_alarms == {"test-a1"}
-    queue = state.broadcaster.subscribe()
+        await tick(state)
+    # The picture still goes out: a database problem must not look like a stale sensor feed.
+    assert [name for name, _ in events(queue)] == ["tracks"] and state.changed_alarms == {"test-a1"}
     await tick(state)
     assert [name for name, _ in events(queue)] == ["alarm", "tracks"]
+
+
+async def test_an_ack_added_through_a_reference_taken_before_a_tick_is_still_published(state: State) -> None:
+    open_alarm(state.live)
+    changed = state.changed_alarms  # what the ack route's dependency holds from the start of the request
+    await tick(state)  # a tick runs while the route awaits its commit
+    async with transaction(state.session_factory) as session:
+        await alarm_service.acknowledge(session, "test-a1", "Tiziano", T0 + 3000)
+    changed.add("test-a1")  # the route's background task, after the commit
+    queue = state.broadcaster.subscribe()
+    await tick(state)
+    [(_, alarm), _] = events(queue)
+    assert alarm["ack"]["operator"] == "Tiziano"

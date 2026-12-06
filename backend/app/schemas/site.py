@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-ObjectClass = Literal["drone", "person", "vehicle", "bird", "unknown"]
+from app.pipeline.clean import ObjectClass  # one definition: the pipeline checks it, the API serves it
 
 Position = tuple[float, float]  # [lon, lat], GeoJSON order
 

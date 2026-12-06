@@ -64,3 +64,10 @@ def test_north_approach_buffer_is_75_m(zones: list[Zone], metres: float, inside:
 def test_a_zone_without_a_buffer_ends_at_its_edge(zones: list[Zone]) -> None:
     assert ids(zones_at(zones, *north_of(FUEL_STORE_NORTH_EDGE, -5))) == ["fuel-store"]
     assert zones_at(zones, *north_of(FUEL_STORE_NORTH_EDGE, 5)) == []
+
+
+def test_an_unknown_alarm_class_fails_at_startup(data_dir: Path) -> None:
+    geojson = json.loads((data_dir / "site.geojson").read_text())
+    geojson["features"][0]["properties"]["alarm_classes"] = ["drone", "drones"]
+    with pytest.raises(ValueError, match="unknown alarm class 'drones'"):
+        build_zones(geojson)

@@ -13,6 +13,8 @@ import shapely
 from pyproj import Transformer
 from shapely.geometry import Polygon, shape
 
+from app.pipeline.clean import ObjectClass, is_object_class
+
 METRIC_CRS = "EPSG:32632"  # UTM zone 32N: 6°E–12°E, the site is at 11.9°E
 
 # always_xy: (lon, lat) in, (x, y) out, the GeoJSON order, whatever the CRS's own axis order is.
@@ -24,7 +26,7 @@ _TO_WGS84 = Transformer.from_crs(METRIC_CRS, "EPSG:4326", always_xy=True)
 class Zone:
     id: str
     name: str
-    alarm_classes: frozenset[str]
+    alarm_classes: frozenset[ObjectClass]
     buffer_m: float
     geometry: Polygon  # WGS84, as in site.geojson; an inner ring is a hole, not part of the zone
     buffered: Polygon | None  # WGS84, zone plus its buffer; None without a buffer
@@ -59,12 +61,18 @@ def _build_zone(feature: dict) -> Zone:
     return Zone(
         id=props["id"],
         name=props["name"],
-        alarm_classes=frozenset(props["alarm_classes"]),
+        alarm_classes=frozenset(_alarm_class(props["id"], c) for c in props["alarm_classes"]),
         buffer_m=buffer_m,
         geometry=geometry,
         buffered=buffered,
         area_m=area_m,
     )
+
+
+def _alarm_class(zone_id: str, value: object) -> ObjectClass:
+    if not is_object_class(value):
+        raise ValueError(f"zone {zone_id}: unknown alarm class {value!r}")
+    return value
 
 
 def _project(geometry: Polygon, transformer: Transformer) -> Polygon:

@@ -9,7 +9,7 @@ replay and the tests behave the same as a live feed.
 
 from dataclasses import dataclass
 
-from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon
+from app.pipeline.clean import Cleaner, Counters, EpochMs, LatLon, ObjectClass
 from app.pipeline.parse import parse_line
 from app.pipeline.tracks import TrackStore
 
@@ -23,7 +23,7 @@ class LiveObject:
     same physical object will replace how these are built, not their shape."""
 
     id: str
-    object_class: str
+    object_class: ObjectClass
     lat: float
     lon: float
     sensors: tuple[str, ...]  # contributing sensors

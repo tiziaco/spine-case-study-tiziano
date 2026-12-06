@@ -14,12 +14,14 @@ Every rule counts what it did in `Counters`. Nothing here raises on bad data.
 import math
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import TypeGuard
+from typing import Literal, TypeGuard, get_args
 
 type EpochMs = int
 type LatLon = tuple[float, float]
 
-OBJECT_CLASSES = frozenset({"drone", "person", "vehicle", "bird", "unknown"})
+# A plain alias, not `type`: get_args() reads the values, and Pydantic validates the API schemas with it.
+ObjectClass = Literal["drone", "person", "vehicle", "bird", "unknown"]
+OBJECT_CLASSES: frozenset[str] = frozenset(get_args(ObjectClass))
 
 # Epoch ms passed 1e11 in 1973; epoch seconds will not reach it for another ~3,000 years.
 _SECONDS_BELOW = 1e11
@@ -61,7 +63,7 @@ class Detection:
     ts: EpochMs
     lat: float
     lon: float
-    object_class: str
+    object_class: ObjectClass
     rev: int
 
 
@@ -113,8 +115,7 @@ class Cleaner:
             _is_text(sensor)
             and _is_text(msg_id)
             and _is_text(track_id)
-            and _is_text(object_class)
-            and object_class in OBJECT_CLASSES
+            and is_object_class(object_class)
             and isinstance(rev, int)
             and not isinstance(rev, bool)
             and ts is not None
@@ -208,6 +209,10 @@ class _RecentKeys[K, V]:
         cutoff = now_ms - KEY_TTL_MS
         while self._items and next(iter(self._items.values()))[0] < cutoff:
             self._items.popitem(last=False)
+
+
+def is_object_class(value: object) -> TypeGuard[ObjectClass]:
+    return isinstance(value, str) and value in OBJECT_CLASSES
 
 
 def _is_text(value: object) -> TypeGuard[str]:

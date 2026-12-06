@@ -13,9 +13,10 @@ def detection(
     *,
     sensor: str = "tower-n",
     track_id: str = "N-0001",
-    ts: float = T0,
-    lat: float | None = ON_SITE[0],
-    lon: float | None = ON_SITE[1],
+    # `object`: the tests build malformed lines on purpose. lat/lon None leaves the field out.
+    ts: object = T0,
+    lat: object = ON_SITE[0],
+    lon: object = ON_SITE[1],
     cls: str = "person",
     **extra: object,
 ) -> str:

@@ -11,7 +11,7 @@ A track is one sensor's view of one object, keyed by (sensor, track_id). Two rul
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.pipeline.clean import Counters, Detection, EpochMs
+from app.pipeline.clean import Counters, Detection, EpochMs, ObjectClass
 
 
 @dataclass(slots=True)
@@ -19,7 +19,7 @@ class Track:
     id: str  # unique for the life of the process, even when the sensor reuses its track ID (#13)
     sensor: str
     track_id: str
-    object_class: str
+    object_class: ObjectClass
     lat: float
     lon: float
     ts: EpochMs  # sensor time of the latest detection applied

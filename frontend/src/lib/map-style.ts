@@ -1,5 +1,6 @@
 import type { PathOptions } from "leaflet"
 
+import type { AlarmLook } from "@/lib/api/alarms"
 import type { ObjectClass, SensorKind } from "@/lib/api/site"
 
 // Leaflet path options, not Tailwind classes. Zones are amber so red stays free for alarms.
@@ -38,4 +39,12 @@ export const objectStyle: Record<ObjectClass, PathOptions> = {
   vehicle: { color: "#1f2937", weight: 2, fillColor: "#6b7280", fillOpacity: 0.9 },
   bird: { color: "#78716c", weight: 1, fillColor: "#d6d3d1", fillOpacity: 0.8 },
   unknown: { color: "#52525b", weight: 1, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.8 },
+}
+
+export const alarmedRadius = 9
+
+// An object with an open alarm, whatever its class: solid red until acknowledged, then a red outline.
+export const alarmStyle: Record<AlarmLook, PathOptions> = {
+  unacknowledged: { color: "#7f1d1d", weight: 2, fillColor: "#dc2626", fillOpacity: 1 },
+  acknowledged: { color: "#dc2626", weight: 3, fillColor: "#ffffff", fillOpacity: 0.6 },
 }

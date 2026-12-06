@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { type Ack, type Alarm, alarmKeys } from "./alarms"
 import { applyEvent, useEventStream } from "./events"
 import { type Picture, type PictureObject, pictureKeys } from "./picture"
 
@@ -13,6 +14,22 @@ const drone: PictureObject = {
   sensors: ["rf-1"],
   last_seen_ms: 1000,
 }
+
+const open: Alarm = {
+  id: "a3f9c2e1-a1",
+  zone_id: "restricted-core",
+  object_id: drone.id,
+  object_class: "drone",
+  opened_at_ms: 1000,
+  last_seen_at_ms: 1000,
+  closed_at_ms: null,
+  close_reason: null,
+  sensors: ["rf-1"],
+  lat: 48.31,
+  lon: 11.91,
+  ack: null,
+}
+const ack: Ack = { operator: "Tiziano", acked_at: "2026-10-25T00:53:02Z", acked_at_ms: 5000 }
 
 describe("applyEvent: tracks", () => {
   it("replaces the live picture's clock and objects", () => {
@@ -29,6 +46,20 @@ describe("applyEvent: tracks", () => {
     const client = new QueryClient()
     applyEvent(client, { type: "tracks", data: { at_ms: 2000, objects: [drone] } })
     expect(client.getQueryData(pictureKeys.live)).toBeUndefined()
+  })
+})
+
+describe("applyEvent: alarm", () => {
+  it("writes the alarm into the list", () => {
+    const client = new QueryClient()
+    client.setQueryData<Alarm[]>(alarmKeys.list, [open])
+    applyEvent(client, { type: "alarm", data: { ...open, ack } })
+    expect(client.getQueryData<Alarm[]>(alarmKeys.list)?.[0].ack).toEqual(ack)
+  })
+  it("leaves the cache empty until the list has loaded", () => {
+    const client = new QueryClient()
+    applyEvent(client, { type: "alarm", data: open })
+    expect(client.getQueryData(alarmKeys.list)).toBeUndefined()
   })
 })
 
@@ -78,8 +109,9 @@ describe("useEventStream", () => {
     expect(result.current.status).toBe("connecting")
   })
 
-  it("re-reads the snapshot on every open and writes tracks into the cache", () => {
+  it("re-reads the snapshot and the alarms on every open, and writes events into the cache", () => {
     client.setQueryData<Picture>(pictureKeys.live, { at_ms: 1000, objects: [] })
+    client.setQueryData<Alarm[]>(alarmKeys.list, [])
     const invalidate = vi.spyOn(client, "invalidateQueries")
     const { result } = renderHook(() => useEventStream({ enabled: true }), { wrapper })
     const [source] = FakeEventSource.instances
@@ -88,14 +120,17 @@ describe("useEventStream", () => {
     act(() => source.onopen?.())
     expect(result.current.status).toBe("live")
     expect(invalidate).toHaveBeenCalledWith({ queryKey: pictureKeys.live })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: alarmKeys.all })
 
     act(() => source.emit("tracks", { at_ms: 2000, objects: [drone] }))
     expect(client.getQueryData(pictureKeys.live)).toEqual({ at_ms: 2000, objects: [drone] })
+    act(() => source.emit("alarm", open))
+    expect(client.getQueryData(alarmKeys.list)).toEqual([open])
 
     act(() => source.onerror?.()) // a network error: EventSource retries by itself
     expect(result.current.status).toBe("reconnecting")
     act(() => source.onopen?.())
-    expect(invalidate).toHaveBeenCalledTimes(2)
+    expect(invalidate).toHaveBeenCalledTimes(4)
   })
 
   it("marks the picture fresh only when its clock moves", () => {

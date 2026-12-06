@@ -7,6 +7,9 @@ import { ApiError } from "./fetcher"
 
 export function toastForError(error: unknown) {
   if (!(error instanceof ApiError)) return toast.error(messages.errors.generic)
+  if ((error.body as { error?: unknown } | null)?.error === "ALARM_NOT_FOUND") {
+    return toast.error(messages.errors.alarmNotFound)
+  }
   switch (error.status) {
     case 404:
       return toast.error(messages.errors.notFound)

@@ -20,6 +20,11 @@ describe("toastForError", () => {
     expect(toast.error).toHaveBeenCalledWith(copy)
   })
 
+  it("gives an unknown alarm its own copy, before the status", () => {
+    toastForError(new ApiError(404, { error: "ALARM_NOT_FOUND", message: "server words" }))
+    expect(toast.error).toHaveBeenCalledWith(messages.errors.alarmNotFound)
+  })
+
   it("uses the generic copy for non-API errors", () => {
     toastForError(new TypeError("Failed to fetch"))
     expect(toast.error).toHaveBeenCalledWith(messages.errors.generic)

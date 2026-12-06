@@ -1,10 +1,13 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 
+import { type Alarm, alarmKeys, upsertAlarm } from "./alarms"
 import { type Picture, pictureKeys } from "./picture"
 
-// One variant per SSE event the backend sends (app/runtime/ticker.py). `alarm` and `sensor` come later.
-export type ServerEvent = { type: "tracks"; data: Picture } // 1 Hz
+// One variant per SSE event the backend sends (app/runtime/ticker.py). `sensor` comes later.
+export type ServerEvent =
+  | { type: "tracks"; data: Picture } // 1 Hz
+  | { type: "alarm"; data: Alarm } // opened, updated, closed, acknowledged
 
 export type ConnectionStatus = "connecting" | "live" | "reconnecting"
 
@@ -17,12 +20,15 @@ export function applyEvent(queryClient: QueryClient, event: ServerEvent) {
     case "tracks":
       // Not loaded yet: the snapshot read after connecting brings the picture.
       return queryClient.setQueryData(pictureKeys.live, (prev?: Picture) => prev && { ...prev, ...event.data })
+    case "alarm":
+      // Not loaded yet: the list read after connecting brings the alarm.
+      return queryClient.setQueryData(alarmKeys.list, (prev?: Alarm[]) => upsertAlarm(prev, event.data))
   }
 }
 
 // Called once, in operator-screen.tsx. Opens /api/events when `enabled` (the site has loaded), writes events
-// into the cache, and re-reads the snapshot on every (re)connect: subscribed first, then read, so a
-// reconnect always ends with a fresh picture.
+// into the cache, and re-reads the snapshot and the alarms on every (re)connect: subscribed first, then read, so
+// a reconnect always ends with a fresh picture and list.
 export function useEventStream({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>("connecting")
@@ -42,6 +48,7 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
         setStatus("live")
         setFreshAt(Date.now())
         queryClient.invalidateQueries({ queryKey: pictureKeys.live })
+        queryClient.invalidateQueries({ queryKey: alarmKeys.all })
       }
       source.onerror = () => {
         setStatus("reconnecting")
@@ -58,6 +65,9 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
           lastAtMs = data.at_ms
           setFreshAt(Date.now())
         }
+      })
+      source.addEventListener("alarm", (e) => {
+        applyEvent(queryClient, { type: "alarm", data: JSON.parse((e as MessageEvent<string>).data) as Alarm })
       })
     }
 

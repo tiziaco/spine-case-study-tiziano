@@ -9,7 +9,14 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.config import get_settings
-from app.db.engine import check_connection, create_engine, create_session_factory
+from app.db.engine import (
+    SchemaMismatchError,
+    check_connection,
+    check_schema,
+    create_engine,
+    create_session_factory,
+)
+from app.db.session import transaction
 from app.exceptions.base import ServiceError
 from app.exceptions.handlers import (
     global_exception_handler,
@@ -21,6 +28,7 @@ from app.pipeline.live import LiveState
 from app.runtime.broadcaster import Broadcaster
 from app.runtime.ingest import run_ingest
 from app.runtime.ticker import run_ticker
+from app.services.alarms import alarm_service
 from app.services.site import site_service
 
 logging.basicConfig(level=logging.INFO)
@@ -33,9 +41,20 @@ async def lifespan(app: FastAPI):
     engine = create_engine(settings.database_url)
     await check_connection(engine)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)  # no migrations: two tables, created on start
+        # No migrations: two tables, created on start. A file from an older version is refused, not migrated.
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        await check_schema(engine, Base.metadata)
+    except SchemaMismatchError:
+        await engine.dispose()
+        raise
 
     app.state.session_factory = create_session_factory(engine)
+    # A fresh picture: the alarms the last run left open are only in SQLite. Nothing is published, no browser is
+    # connected yet; each reads GET /api/alarms on connect.
+    async with transaction(app.state.session_factory) as session:
+        if interrupted := await alarm_service.interrupt_open(session):
+            logger.info("alarms_interrupted", extra={"count": interrupted})
     # Static site, loaded once. The same zones go to LiveState, so map and alarm check share one set of shapes.
     zones = site_service.load_zones(settings.data_dir)
     app.state.site = site_service.site_out(settings.data_dir, zones)

@@ -60,8 +60,9 @@ def test_the_store_itself_refuses_to_extend_a_silent_track() -> None:
     # LiveState sweeps silent tracks about once a second; between two sweeps, update() checks on its own.
     counters = Counters()
     store = TrackStore(TIMEOUT_MS, counters)
-    store.update(Detection("tower-w", "w-1", "W-0101", T0, 48.31, 11.91, "person", 0))
-    store.update(Detection("tower-w", "w-2", "W-0101", T0 + TIMEOUT_MS + 1, 48.30, 11.91, "vehicle", 0))
+    store.update(Detection("tower-w", "w-1", "W-0101", T0, 48.31, 11.91, "person", 0), now_ms=T0)
+    later = T0 + TIMEOUT_MS + 1
+    store.update(Detection("tower-w", "w-2", "W-0101", later, 48.30, 11.91, "vehicle", 0), now_ms=later)
     [track] = store.tracks()
     assert (track.object_class, track.id) == ("vehicle", f"tower-w:W-0101:{T0 + TIMEOUT_MS + 1}")
     assert counters.expired == 1
@@ -78,3 +79,11 @@ def test_a_new_stream_connection_starts_a_fresh_picture(live: LiveState) -> None
     live.ingest(detection("n-1", ts=T0))  # same msg_id, earlier ts: new data on the new connection
     assert len(live.objects()) == 1 and live.now_ms == T0
     assert live.counters.lines == 2  # counters are cumulative
+
+
+def test_a_detection_older_than_the_timeout_does_not_revive_an_expired_track(live: LiveState) -> None:
+    live.ingest(detection("n-1", ts=T0))
+    live.ingest(status(ts=T0 + TIMEOUT_MS + 1000))  # swept
+    live.ingest(detection("n-2", ts=T0 + 500))  # delivered very late
+    assert live.objects() == []
+    assert live.counters.out_of_order == 1

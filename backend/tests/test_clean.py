@@ -113,8 +113,8 @@ def test_a_duplicate_is_forgotten_after_the_key_ttl(live: LiveState) -> None:
     live.ingest(detection("n-1", ts=T0))
     live.ingest(status(ts=T0 + 6 * 60_000))  # the picture clock moves past the 5-minute TTL
     live.ingest(detection("n-1", ts=T0))
-    assert live.counters.duplicates == 0
-    assert live.counters.out_of_order == 0  # the track had expired, so it started again
+    assert live.counters.duplicates == 0  # passes dedup again...
+    assert live.objects() == [] and live.counters.out_of_order == 1  # ...and the track store drops it as late
 
 
 def test_a_higher_rev_replaces_the_latest_position(live: LiveState) -> None:  # 6

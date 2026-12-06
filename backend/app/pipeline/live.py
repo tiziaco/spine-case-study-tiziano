@@ -65,7 +65,7 @@ class LiveState:
             return
         if not self._cleaner.is_latest_revision(detection, now_ms):
             return
-        self._tracks.update(detection)
+        self._tracks.update(detection, now_ms)
 
     def stream_connected(self) -> None:
         """A new connection starts a fresh picture. What was sent while away is gone (the feed is live), the

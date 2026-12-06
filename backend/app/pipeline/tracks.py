@@ -3,7 +3,9 @@
 A track is one sensor's view of one object, keyed by (sensor, track_id). Two rules from data-notes §C:
 
 - #9 delivery is out of order: a detection older than the track's latest is not applied, so a late message
-  never moves a track backwards. (The 15-minute history, which will need it, is not built yet.)
+  never moves a track backwards. Nor is one older than the timeout: its track has expired, or would have, and
+  applying it would bring back an object that is gone. (The 15-minute history, which will need them, is not
+  built yet.)
 - #13 a sensor reuses a track ID for a different object after a silence. A track silent longer than the
   timeout is gone: dropped by `expire`, and if its ID comes back, it starts a new track with a new `id`.
 """
@@ -37,7 +39,10 @@ class TrackStore:
     def tracks(self) -> Iterable[Track]:
         return self._tracks.values()
 
-    def update(self, d: Detection) -> None:
+    def update(self, d: Detection, now_ms: EpochMs) -> None:
+        if now_ms - d.ts > self._timeout_ms:
+            self._counters.out_of_order += 1
+            return
         key = (d.sensor, d.track_id)
         track = self._tracks.get(key)
         # Checked here as well as in `expire`, which only runs ~1 Hz: a reused ID must never extend the old track.

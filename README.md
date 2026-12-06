@@ -2,7 +2,7 @@
 
 A service that turns a live sensor feed into alarms, and an operator screen with a live map, the alarm list and a 15-minute timeline. The task is in [`BRIEF.md`](BRIEF.md).
 
-> **Status:** in progress. The app starts, builds in Docker and shows the site map (zones, buffers, sensors) and the live feed, with one marker per object. Alarms are raised, listed and acknowledged; the timeline and sensor states are not written yet.
+> **Status:** in progress. The app starts, builds in Docker and shows the site map (zones, buffers, sensors) and the live feed, with one marker per object. Alarms are raised, listed and acknowledged. The timeline shows the picture at any second of the last 15 minutes, with the alarm list kept live. Sensor states are not written yet.
 
 ## Run
 

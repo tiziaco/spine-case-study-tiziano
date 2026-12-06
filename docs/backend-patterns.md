@@ -26,11 +26,11 @@ backend/
       correlate.py           # sensor tracks → objects (same class, distance gate), fused position
       zones.py               # build_zones (buffers in UTM 32N) + point-in-zone, from parsed GeoJSON
       alarms.py              # alarm state machine (3 s inside to open, 5 s outside to close) → AlarmChange
-      health.py              # sensor state: ok / booting / silent after 5 s
+      health.py              # sensor state: ok / booting / silent after 5 s (the SensorHealth type; the check is not built)
       live.py                # LiveState: wires the stages, owns all in-memory state, saves one picture per picture-clock second
     services/
       alarms/                # service.py, repository.py, exceptions.py, __init__.py
-      picture/               # snapshot at T from LiveState + the alarms that cover T; no repository
+      picture/               # the live picture and the saved picture at T, from LiveState; no repository, no database
       site/                  # startup: reads site.geojson + sensors.json, builds SiteOut; no repository
     runtime/
       ingest.py              # stream reader, reconnect loop
@@ -127,8 +127,8 @@ One process, one event loop. Three things run on it: the ingest task, the ticker
 - `LiveState` (created in the lifespan, stored on `app.state.live`) owns all in-memory state: tracks, objects,
   history, dedup keys, sensor health, pending alarm changes, counters.
   It takes plain values (site centre, track timeout, the two correlation gates, the fusion freshness, the
-  untrusted clock sensors, the id token, the zones, the two alarm counts), not `Settings`: `pipeline/` imports
-  nothing from the app.
+  untrusted clock sensors, the id token, the zones, the two alarm counts, the number of pictures kept), not
+  `Settings`: `pipeline/` imports nothing from the app.
 - The pending alarm changes are a dict: the latest change per alarm id. A change is the alarm's whole state, so a
   newer one replaces an older one. Writes stay at one per changed alarm per tick at any replay speed, and a
   database outage cannot grow the queue.
@@ -174,6 +174,7 @@ async def lifespan(app: FastAPI):
         zones=zones,
         alarm_open_checks=settings.alarm_open_checks,
         alarm_close_checks=settings.alarm_close_checks,
+        pictures_kept=settings.history_window_s,   # one picture per second: the window in seconds
     )
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
@@ -229,6 +230,11 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
   delivers nothing (the replay server after the recording ends).
+- **Each step ends with the save**, once per second of picture clock: `LiveState` keeps the last `pictures_kept`
+  in a `deque` and never rewrites one. A step for a second already saved adds none: the first line after a
+  reconnect can land in the second saved just before the drop (ingest retries after 1 s and lines lag 0.3–1.2 s),
+  and the first save for a second is final, so `?at=` never changes its answer. `saved_at(T)` returns the save at
+  or before `T`; `oldest_at_ms` is the oldest one's time.
 - **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time (or their opened time
   if that is later), at process start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still
   there, a new alarm opens 2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too,
@@ -304,8 +310,8 @@ async def tick(state: State) -> None:
   persists and publishes what is pending.
 - **Sensor state changes need a publisher too.** A sensor that turns silent sends nothing, so the pipeline's
   per-second step detects it and queues the change, and the ticker publishes it as a `sensor` event. The
-  per-second step exists (`LiveState._step`); the sensor check in it is not built, and not among the three
-  steps above yet.
+  per-second step exists (`LiveState._step`) and ends with the picture save; the sensor check is not built. It
+  goes in before the save, and is not among the three steps above yet.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
@@ -628,10 +634,6 @@ class DatabaseConnectionError(DatabaseError): status_code = 503; error_code = "D
 # services/alarms/exceptions.py
 class AlarmNotFoundError(NotFoundError):
     error_code = "ALARM_NOT_FOUND"
-
-# services/picture/exceptions.py
-class SnapshotOutOfRangeError(ValidationError):   # T older than the 15-min window, or in the future
-    error_code = "SNAPSHOT_OUT_OF_RANGE"
 ```
 
 - A service exception sets only `error_code`. The status comes from its category.
@@ -677,7 +679,9 @@ pytest + pytest-asyncio.
 - **Pipeline stages**: unit tests with hand-written messages for each data issue in `data-notes.md`
   (swapped lat/lon, duplicate with the broken copy first, `rev: 1`, track ID reuse, the zone hole, the buffer).
 - **Replay end-to-end**: feed `data/replay.txt` through `LiveState` in arrival order, synchronously: no HTTP, no
-  sleeping. Assert exactly 8 alarms against the "alarm (s)" column of the intrusions table in `data-notes.md`
+  sleeping. The saves: 900 kept at the end, 1 s apart, the newest the live picture; each second still kept equals a
+  plain-value copy (`dataclasses.asdict`) taken at the step that built it, also on 899–907 s, where `tower-s`
+  delivers late. Assert exactly 8 alarms against the "alarm (s)" column of the intrusions table in `data-notes.md`
   (zone, class, opened and closed second exactly, not within a tolerance, close reason, and the step each was
   raised on, 2 s after it opened): seven close as `left`, the 538 s person as `lost`.
   Assert none for the hovering drone, the grazing drone, or any `unknown`, `bird` or `vehicle`.

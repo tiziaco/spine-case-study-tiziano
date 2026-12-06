@@ -82,7 +82,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
-| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts` (default: the live picture): objects, each with the ids of the alarms that cover `ts`, and sensor states as the system knew them then. An object counts as alarmed at `ts` when its alarm has `opened_at_ms ≤ ts` and had not closed before `ts`, and as acknowledged when `acked_at_ms ≤ ts`. Used on connect and by the timeline. Built so far: the live picture, `{at_ms, objects}`, no `at`. |
+| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts`, with its own `at_ms` (default: the live picture): `{at_ms, oldest_at_ms, objects, sensors}`, as the system knew them then. `oldest_at_ms` is the oldest saved picture, the timeline's left end. With nothing saved at or before `ts`, `at_ms` is `null` and there are no objects; a `ts` in the future returns the newest save. No alarm data: the browser marks an object at `T` from the alarm list, as alarmed when its alarm has `opened_at_ms ≤ T` and `closed_at_ms` is null or `> T`, and as acknowledged when `acked_at_ms ≤ T`. Used on connect and by the timeline. `sensors` is empty until sensor states are built. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. A closed and acknowledged alarm leaves the list 15 minutes of picture clock after it closed. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |
@@ -94,7 +94,7 @@ SSE events:
 |---|---|---|
 | `tracks` | every 1 s | picture clock `at_ms`, objects with position, class, contributing sensors, last seen |
 | `alarm` | opened / updated / closed / acknowledged | full alarm record (a closed one carries its close reason) |
-| `sensor` | health changes | sensor id, state (`ok` / `booting` / `silent`), last seen |
+| `sensor` | health changes | sensor id, state (`ok` / `booting` / `silent`), since (when it entered that state) |
 
 - `tracks` is a 1 Hz batch, not one event per raw detection (~50/s, with duplicates and corrections).
 - All `alarm` events have one publisher, the 1 Hz ticker, which reads each changed alarm back from the database
@@ -114,8 +114,8 @@ The build produces plain files; the screen itself runs only in the browser.
   which sensors saw it; ack button. A closed alarm shows its reason and time and can still be acknowledged. Once
   closed and acknowledged it sinks below the others and leaves 15 minutes of picture clock after it closed.
   Stays live in review mode, so looking at the past never hides a new alarm.
-- **Timeline:** slider over the last 15 min. *Live* mode follows SSE; dragging switches to *review* mode and
-  renders `GET /api/snapshot?at=T`. One click returns to live.
+- **Timeline:** slider from `max(oldest_at_ms, live at_ms − 15 min)` to the live `at_ms`. *Live* mode follows
+  SSE; dragging switches to *review* mode and renders `GET /api/snapshot?at=T`. One click returns to live.
 - **Times:** stored and sent as UTC epoch ms, shown in the site's zone with the offset (`02:59:15 GMT+2`),
   whatever the browser's zone or language.
 

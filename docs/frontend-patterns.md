@@ -24,17 +24,17 @@ frontend/
         operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
         operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection and sensor banners
         operator-screen.test.tsx
-      ui/                      # shadcn primitives (Base UI variant)
+      ui/                      # shadcn primitives (Base UI variant); slider.tsx for the timeline
       map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
-      timeline/                # timeline-bar.tsx
+      timeline/                # timeline-bar.tsx (the slider), review-bar.tsx (the amber bar in review)
       connection/              # connection-banner.tsx, sensor-banner.tsx
     lib/
       api/                     # the backend client, one module per backend resource
         fetcher.ts             # apiFetch + ApiError
         query-provider.tsx     # QueryClient + central error toasts
         site.ts                # zones, sensors, timezone (static); ObjectClass
-        picture.ts             # live picture + snapshot at T
+        picture.ts             # live picture, saved picture at T, the timeline's range
         alarms.ts              # alarm list + acknowledge
         events.ts              # SSE: event types, cache updates, useEventStream
       messages.ts              # all user-facing copy, including error copy
@@ -218,8 +218,9 @@ export function sortAlarms(alarms: Alarm[]): Alarm[]
 // Drops a closed, acknowledged alarm 15 minutes of picture clock after it closed; with no clock, keeps everything.
 export function visibleAlarms(alarms: Alarm[], atMs: number | null): Alarm[]
 
-// Object id → "unacknowledged" | "acknowledged", from open alarms only; "unacknowledged" wins.
-export function alarmedObjects(alarms: Alarm[]): Map<string, AlarmLook>
+// Object id → "unacknowledged" | "acknowledged"; "unacknowledged" wins. atMs null: from open alarms (live).
+// atMs = T: as of T (review), see "Live and review mode".
+export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmLook>
 ```
 
 ```ts
@@ -231,35 +232,50 @@ export type PictureObject = {
   lon: number
   sensors: string[]
   last_seen_ms: number
-  alarm_ids: string[]          // with history: the alarms open at T, for review; not sent yet
 }
-export type SensorHealth = { sensor: string; state: "ok" | "booting" | "silent"; last_seen_ms: number }
-// at_ms is null before the backend's first picture; sensors come with sensor health
-export type Picture = { at_ms: number | null; objects: PictureObject[]; sensors: SensorHealth[] }
+// since_ms: picture clock, when the sensor entered this state
+export type SensorHealth = { sensor: string; state: "ok" | "booting" | "silent"; since_ms: number }
+export type Picture = {
+  at_ms: number | null          // null when there is no picture (before the first step, or nothing saved at T)
+  oldest_at_ms: number | null   // the oldest saved picture: the timeline's left end
+  objects: PictureObject[]
+  sensors: SensorHealth[]       // empty until sensor states are built
+}
 
 export const pictureKeys = {
   all: ["picture"] as const,
   live: ["picture", "live"] as const,
-  at: (atMs: number) => ["picture", "at", atMs] as const,
+  at: (atMs: number | null) => ["picture", "at", atMs] as const,
 }
 
-// at = null → live picture (kept current by SSE); at = T → snapshot from the backend's history.
-// `enabled`: the live picture is read only once the event stream is open (connection flow, below).
-// Built so far: the live picture only, as usePicture({ enabled }).
-export function usePicture(atMs: number | null, { enabled }: { enabled: boolean }) {
+// The live picture: read once the event stream is open (connection flow, below), kept current by SSE.
+export function usePicture({ enabled }: { enabled: boolean }) {
   return useQuery({
-    queryKey: atMs === null ? pictureKeys.live : pictureKeys.at(atMs),
-    queryFn: () => apiFetch<Picture>(atMs === null ? "/api/snapshot" : `/api/snapshot?at=${atMs}`),
-    enabled: atMs !== null || enabled,
-    placeholderData: keepPreviousData,   // scrubbing keeps the last frame until the next arrives
-    meta: atMs === null ? { silentError: true } : undefined,
+    queryKey: pictureKeys.live,
+    queryFn: () => apiFetch<Picture>("/api/snapshot"),
+    enabled,
+    retry: retryLive,
+    meta: { silentError: true },
   })
 }
+
+// The saved picture at T, read only in review (atMs !== null). Final once read (staleTime: Infinity).
+export function useSnapshot(atMs: number | null) {
+  return useQuery({
+    queryKey: pictureKeys.at(atMs),
+    queryFn: () => apiFetch<Picture>(`/api/snapshot?at=${atMs}`),
+    enabled: atMs !== null,
+    placeholderData: keepPreviousData,   // scrubbing keeps the last frame until the next arrives
+    meta: { silentError: true },         // the review bar names a failed read
+  })
+}
+
+// From max(oldest_at_ms, at_ms − 15 min) to the live at_ms; null when there is nothing to scrub over.
+export function timelineRange(live: Picture | undefined): TimelineRange | null
 ```
 
-- `alarm_ids` arrives with the snapshot at `T`, for review mode (not built). The live map takes its highlight from
-  the alarm list instead (`alarmedObjects`), so the map and the list are drawn from the same records and the
-  `tracks` payload carries no alarm data.
+- No alarm data on a picture. The map takes its highlight from the alarm list (`alarmedObjects(alarms, atMs)`),
+  live and in review, so the map and the list are drawn from the same records and a saved picture stays final.
 - Hand-written types are the one place drift can creep in. When a Pydantic schema changes, change its type in the same commit.
 - Query keys come from the key factory, never as inline arrays.
 - Cache updates are pure functions (`upsertAlarm`), shared by mutations and SSE, and unit-tested.
@@ -305,7 +321,7 @@ queries read.
 
 ```ts
 export type ServerEvent =
-  | { type: "tracks"; data: Pick<Picture, "at_ms" | "objects"> }   // 1 Hz
+  | { type: "tracks"; data: Picture }                              // 1 Hz
   | { type: "alarm"; data: Alarm }                                 // opened, updated, closed, acked
   | { type: "sensor"; data: SensorHealth }                         // on change
 
@@ -398,7 +414,7 @@ banner over the map (`reconnecting`, or stale for N s), never as a toast that di
 ### Sensor banner
 
 A sensor in state `booting` or `silent` gets a persistent banner as well: its name, its state and since when
-(`last_seen_ms`, as a duration on the picture clock). It clears when the sensor is `ok` again and needs no
+(`since_ms`, as a duration on the picture clock). It clears when the sensor is `ok` again and needs no
 acknowledgement. The sensor's map marker changes with the state. In review mode the markers show the snapshot's
 sensor states. The banner always shows the live state, like the alarm list. When the whole picture is stale, the
 connection banner replaces it. Its copy goes in `messages.ts` like the rest.
@@ -408,22 +424,42 @@ connection banner replaces it. Its copy goes in `messages.ts` like the rest.
 ```tsx
 // components/screen/operator-screen.tsx
 const [reviewAtMs, setReviewAtMs] = useState<number | null>(null)   // null = live
-const picture = usePicture(reviewAtMs)
+const live = usePicture({ enabled: stream.status !== "connecting" })
+const snapshot = useSnapshot(reviewAtMs)
+const shown = reviewAtMs === null ? live.data : snapshot.data       // in review, never the live picture
+const alarmed = useMemo(
+  () => alarmedObjects(alarms.data ?? NO_ALARMS, reviewAtMs === null ? null : (shown?.at_ms ?? reviewAtMs)),
+  [alarms.data, reviewAtMs, shown?.at_ms],
+)
 ```
 
 - **Live** (`null`): the map renders the live picture, kept current by SSE.
-- **Review** (`T`): dragging the timeline sets `T`; the map renders `snapshot(T)`. SSE keeps updating the live
-  cache in the background, so "back to live" is instant.
-- The **alarm list stays live in both modes**: reviewing the past must not hide a new alarm.
-- The slider range is `[live.at_ms − 15 min, live.at_ms]`. Round `T` to the second and debounce (~150 ms), so
-  dragging doesn't fire a request per pixel and nearby positions share cache entries.
-- `isPlaceholderData` from `usePicture` drives a small "loading" hint on the timeline while the next frame loads.
+- **Review** (`T`): dragging the timeline sets `T`; the map renders the saved picture at `T`. Two queries run: the
+  live one keeps updating from SSE (the alarm list's durations and the slider's right end read it, and "back to
+  live" is instant), and the snapshot. With no frame yet the map is empty, never the live picture.
+- The **alarm list stays live in both modes**: reviewing the past must not hide a new alarm. In review its title
+  reads `Alarms · live`. Both banners keep their place and their rules: they report on the live side.
+- **The range** is `timelineRange(live)`: from `max(oldest_at_ms, at_ms − 15 min)` to the live `at_ms`. After a
+  backend restart it starts at the first save; after a feed gap 900 saves reach back further than 15 minutes, which
+  is why the `max`. It is `null` (slider disabled) with no clock, nothing saved, a single save, or a clock behind the
+  saves (a feed that started over).
+- **The thumb.** `TimelineBar` owns it while it moves. `T` is rounded to the second and sent 150 ms after the last
+  move (a hand-written timer, cleared on unmount) or at once on release, so dragging doesn't fire a request per
+  pixel and nearby positions share cache entries. A thumb released at the right end returns to live; "at the right
+  end" is decided as the thumb moves, so a right end that moved on meanwhile still counts. In live the thumb follows
+  the right end; in review it stays at `T`, at the left end if `T` has fallen behind it, with `T` still named under
+  it.
+- **The review bar** (amber, across the top of the map, with an amber frame around it) names the picture on screen
+  and holds the one "Back to live" button: the save at `T` and how long ago on the picture clock; a save older than
+  `T` (a feed gap) with both times; no save at or before `T` (`at_ms: null`); the first read in flight; the next
+  frame loading (`isPlaceholderData`); a failed read.
 - A snapshot never changes once saved: it is what the system knew at that second, and late data does not
   rewrite it. That is why past snapshots are cached for good.
-- A snapshot carries its own `at_ms`. After a gap in the sensor feed it can be older than `T`, and the timeline
-  shows the snapshot's time.
-- In review, `alarm_ids` marks an object as alarmed at `T`. That alarm is drawn as acknowledged only when
-  `ack.acked_at_ms ≤ T`.
+- **Marking at T**, from the alarm list: an object is alarmed when its alarm has `opened_at_ms ≤ T` and
+  `closed_at_ms` is null or `> T` (the closed time is the first second outside the zone), and drawn as
+  acknowledged when `ack.acked_at_ms ≤ T`. `T` here is the time of the picture on screen, which differs from the
+  slider's `T` only inside a feed gap. An alarm that matters at `T` closed less than 15 minutes ago, so
+  `GET /api/alarms` still returns it.
 
 ## Error handling: the server's words never reach the user
 
@@ -436,14 +472,13 @@ export const messages = {
   errors: {
     notFound: "Not found.",
     alarmNotFound: "This alarm no longer exists.",
-    snapshotOutOfRange: "That moment is outside the last 15 minutes.",
     validation: "Some of the data is invalid.",
     unavailable: "The service is busy. Try again in a moment.",
     generic: "Something went wrong. Please try again.",
   },
   connection: {
-    reconnecting: "Connection lost. The picture is not updating.",
-    stale: (seconds: number) => `No sensor data for ${seconds} s. The picture may be out of date.`,
+    reconnecting: "Connection lost. Alarms and the live picture are not updating.",
+    stale: (seconds: number) => `No sensor data for ${seconds} s. Alarms and the live picture may be out of date.`,
   },
   alarms: {
     none: "No alarms.",
@@ -458,7 +493,6 @@ export function toastForError(error: unknown) {
   if (!(error instanceof ApiError)) return toast.error(messages.errors.generic)
   const code = (error.body as { error?: string } | null)?.error
   if (code === "ALARM_NOT_FOUND") return toast.error(messages.errors.alarmNotFound)
-  if (code === "SNAPSHOT_OUT_OF_RANGE") return toast.error(messages.errors.snapshotOutOfRange)
   switch (error.status) {
     case 404: return toast.error(messages.errors.notFound)
     case 422: return toast.error(messages.errors.validation)
@@ -506,9 +540,9 @@ passes the data down, to the list and, through `alarmedObjects`, to the map. Two
 ```tsx
 // components/screen/operator-screen.tsx
 const alarms = useAlarms({ enabled: stream.status !== "connecting" })
-const alarmed = useMemo(() => alarmedObjects(alarms.data ?? NO_ALARMS), [alarms.data])
+// Live: alarmedObjects(alarms.data ?? NO_ALARMS, null). Review: as of the picture on screen ("Live and review mode").
 // <SiteMap … alarmed={alarmed} />
-// <AlarmList alarms={alarms.data} site={site.data} atMs={picture.data?.at_ms ?? null} operator={operator} />
+// <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
 ```
 
 ```tsx
@@ -693,14 +727,26 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 `@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 
 - **Pure functions first**: `upsertAlarm`, `sortAlarms` (the three groups), `visibleAlarms` (the 15-minute edge,
-  no clock), `alarmedObjects` (unacknowledged wins, closed ignored), `applyEvent` for `tracks` and `alarm` (on a
+  no clock), `alarmedObjects` (live: unacknowledged wins, closed ignored; at `T`: the first alarm, opened 131 s and
+  closed 153 s, marked from 131 s through 152 s, acknowledged from the ack's picture time), `timelineRange` (a full
+  window, after a restart, after a gap, a single save, no clock, a clock behind the saves), `roundToSecond`,
+  `applyEvent` for `tracks` and `alarm` (on a
   real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
   duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), the operator store
   (trimmed, blank is none). `upsertSensor` comes with sensor states.
-- **Components that branch**: the alarm list (loading, empty, open with its duration to the picture clock, closed
+- **Hooks on a real `QueryClient`**, with `fetch` stubbed: `useSnapshot` (nothing read while live, the previous
+  frame kept while the next loads).
+- **Components that branch**: the timeline bar (one debounced, rounded `T`; release sends at once; the right end
+  returns to live, also after it moved on; the thumb in live, in review and behind the left end; labels across the
+  offset change; disabled with no range), the review bar (one case per line of text), the alarm list (loading, empty, open with its duration to the picture clock, closed
   with its reason, acknowledged without a button, the button disabled without a name, the 15-minute filter, an
   unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the operator
-  field), the connection banner (live, reconnecting, stale). Mock only the hook that needs a server, keeping the
+  field; review and back to live, the alarm list unchanged in review, the marking as of the picture on screen, the
+  banner in review), the connection banner (live, reconnecting, stale). Mock only the hook that needs a server, keeping the
   module's pure functions real (`vi.mock("@/lib/api/alarms", async (original) => ({ ...(await original()),
   useAcknowledgeAlarm: vi.fn() }))`), not `fetch`, and assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
   tests mock `components/map/site-map` and check it gets the site.
+- **The Base UI slider is not driven in jsdom.** Its thumb stays `visibility: hidden` until it can measure the
+  layout, so no element has the role `slider`. The timeline bar's test mocks `components/ui/slider` and calls
+  `onValueChange` and `onValueCommitted` itself; the screen test mocks `components/timeline/timeline-bar` with a
+  button that sends a `T`. The real slider is checked by hand.

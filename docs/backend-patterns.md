@@ -24,7 +24,7 @@ backend/
       clean.py               # validate, repair, dedup, revisions
       tracks.py              # track store + 15-min history buffer
       correlate.py           # sensor tracks → objects
-      zones.py               # zone geometry, point-in-zone
+      zones.py               # build_zones (buffers in UTM 32N) + point-in-zone, from parsed GeoJSON
       alarms.py              # alarm state machine → AlarmChange
       health.py              # sensor liveness
       live.py                # LiveState: wires the stages, owns all in-memory state

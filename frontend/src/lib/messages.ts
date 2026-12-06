@@ -19,6 +19,7 @@ export const messages = {
     sensor: (id: string, state: "booting" | "silent" | null) => (state === null ? id : `${id} · ${state}`),
   },
   connection: {
+    unreachable: "Can't reach the server. The map and alarms will load when it's back.",
     reconnecting: "Connection lost. Alarms and the live picture are not updating.",
     stale: (seconds: number) => `No sensor data for ${seconds} s. Alarms and the live picture may be out of date.`,
   },

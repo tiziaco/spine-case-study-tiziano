@@ -351,6 +351,12 @@ describe("OperatorScreen", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(messages.connection.reconnecting)
   })
 
+  it("shows the connection banner over the map while the site read is failing", () => {
+    mockSite({ isPending: true, failureCount: 1 })
+    render(<OperatorScreen />)
+    expect(screen.getByRole("alert")).toHaveTextContent(messages.connection.unreachable)
+  })
+
   it("says the map is unavailable when the site fails to load", () => {
     mockSite({ isError: true })
     render(<OperatorScreen />)

@@ -37,8 +37,9 @@ export function OperatorScreen() {
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
   const site = useSite()
   const stream = useEventStream({ enabled: site.isSuccess })
-  const problem = useConnectionProblem(stream.status, stream.freshAt)
-  const connection = connectionState(stream.status, site.failureCount > 0)
+  const siteFailed = site.failureCount > 0 // reset by a successful read
+  const problem = useConnectionProblem(stream.status, stream.freshAt, siteFailed)
+  const connection = connectionState(stream.status, siteFailed)
   const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
   const live = usePicture({ enabled: stream.status !== "connecting" })
   const snapshot = useSnapshot(reviewAtMs)

@@ -260,6 +260,7 @@ async def events(broadcaster: BroadcasterDep) -> StreamingResponse:
 
     async def stream() -> AsyncIterator[str]:
         try:
+            yield ": connected\n\n"                # proxies (the Next dev rewrite) hold headers until a byte
             while True:
                 try:
                     message = await asyncio.wait_for(queue.get(), timeout=15)

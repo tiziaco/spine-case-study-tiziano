@@ -683,8 +683,10 @@ logger.info("alarm_opened", extra={"alarm_id": alarm.id, "zone_id": alarm.zone_i
 ```
 
 - Event names are snake_case; data goes in `extra`, never in an f-string. `setup_logging()` (`app/logs.py`) once in
-  `main.py`: the stdlib default format plus the `extra` fields as `key=value`
-  (`WARNING:app.runtime.ingest:sensor_silent sensor=tower-e since_ms=…`), which the default format would drop.
+  `main.py`: the stdlib default format plus the `extra` fields as `key=repr(value)`
+  (`WARNING:app.runtime.ingest:sensor_silent sensor='tower-e' since_ms=…`), which the default format would drop.
+  repr, because some values come from requests (an alarm id from the URL): a newline in one is escaped, so it
+  cannot start a forged log line.
 - **No per-message logs at INFO.** At ~50 msg/s they bury everything else. Data-quality events (bad line,
   repaired swap, duplicate, superseded revision, unknown sensor) increment counters on `LiveState`; `/api/health` exposes them and
   the ticker logs a `pipeline_stats` summary every 60 s.

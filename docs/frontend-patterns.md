@@ -188,6 +188,7 @@ export function useAlarms({ enabled }: { enabled: boolean }) {
     queryKey: alarmKeys.list,
     queryFn: () => apiFetch<Alarm[]>("/api/alarms"),
     enabled,
+    retry: retryLive,              // until it loads: alarm events are dropped while the list is empty
     meta: { silentError: true },   // the connection banner owns live-data failures
   })
 }
@@ -480,7 +481,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
       queries: {
         staleTime: Infinity,          // data is static (site), pushed (live) or fixed (past snapshots)
         refetchOnWindowFocus: false,
-        retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status < 500),
+        retry: (count, error) => count < 1 && isRetryable(error),   // live reads override it: retryLive
       },
     },
   }))
@@ -490,7 +491,10 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 
 - Don't wrap hooks in `try/catch` to toast. The provider already did.
 - Handle `error` in a component only when it needs a different outcome: an inline message or a retry button.
-- 4xx errors aren't retried, because the answer won't change. 5xx gets one retry.
+- 4xx errors aren't retried, because the answer won't change. 5xx gets one retry (`isRetryable` in `fetcher.ts`).
+- Live reads (`usePicture`, `useAlarms`) use `retry: retryLive`: they retry until they load, with the default
+  backoff (capped at 30 s). Only a reconnect reads them again, and SSE events are dropped while the cache is
+  empty, so a read that gave up while the stream stayed up would leave the map or the alarm list empty for good.
 - `staleTime: Infinity` matters: with a finite value, Query refetches in the background and can overwrite newer
   SSE data with an older response.
 

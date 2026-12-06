@@ -128,7 +128,8 @@ UI state (live/review mode, scrubber position, selection) stays in React state.
 ### Connection flow
 
 Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`. Every reconnect
-repeats the read, so a dropped connection never leaves a stale map. A backend that loses the *sensor* feed keeps
+repeats the read, so a dropped connection never leaves a stale map. A read that fails retries until it
+loads (5xx or network; backoff up to 30 s), because nothing else would read it again while the stream stays up. A backend that loses the *sensor* feed keeps
 the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner. A sensor that stops sending is a separate case: a
 banner names the sensor, its state (silent or booting) and since when, and needs no acknowledgement. If every
 trusted sensor stops, the picture clock stops and the stale banner covers it.

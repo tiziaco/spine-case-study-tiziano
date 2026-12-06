@@ -3,7 +3,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { messages } from "@/lib/messages"
-import { ApiError } from "./fetcher"
+import { ApiError, isRetryable } from "./fetcher"
 
 export function toastForError(error: unknown) {
   if (!(error instanceof ApiError)) return toast.error(messages.errors.generic)
@@ -36,7 +36,7 @@ export function makeQueryClient() {
       queries: {
         staleTime: Infinity, // data is static (site), pushed (live) or fixed (past snapshots)
         refetchOnWindowFocus: false,
-        retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status < 500),
+        retry: (count, error) => count < 1 && isRetryable(error), // live reads override it: retryLive
       },
     },
   })

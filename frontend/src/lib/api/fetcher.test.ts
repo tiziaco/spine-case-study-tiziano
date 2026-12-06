@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { ApiError, apiFetch } from "./fetcher"
+import { ApiError, apiFetch, retryLive } from "./fetcher"
 
 function mockFetch(response: Response) {
   const fn = vi.fn().mockResolvedValue(response)
@@ -28,5 +28,16 @@ describe("apiFetch", () => {
     const error = await apiFetch("/api/x").catch((e: unknown) => e)
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 404, body: { error: "NOT_FOUND" }, message: "HTTP 404" })
+  })
+})
+
+describe("retryLive", () => {
+  it("keeps retrying a server or network error, however many times it failed", () => {
+    expect(retryLive(10, new ApiError(503, null))).toBe(true)
+    expect(retryLive(10, new TypeError("Failed to fetch"))).toBe(true)
+  })
+
+  it("never retries a 4xx: the answer won't change", () => {
+    expect(retryLive(0, new ApiError(404, null))).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { apiFetch } from "./fetcher"
+import { apiFetch, retryLive } from "./fetcher"
 import type { ObjectClass } from "./site"
 
 // Mirrors app/schemas/alarm.py field for field.
@@ -46,6 +46,7 @@ export function useAlarms({ enabled }: { enabled: boolean }) {
     queryKey: alarmKeys.list,
     queryFn: () => apiFetch<Alarm[]>("/api/alarms"),
     enabled,
+    retry: retryLive, // until it loads: alarm events are dropped while the list is empty
     meta: { silentError: true }, // live data: the connection banner owns failures
   })
 }

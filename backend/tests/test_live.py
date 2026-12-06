@@ -461,8 +461,10 @@ def test_a_feed_reconnect_starts_every_sensor_over(live: LiveState) -> None:
     assert sensor_state(live.picture, "tower-e").state == "silent"  # the last picture stays until a line arrives
     live.ingest(status(sensor="rf-2", ts=T0 + 60_000))  # resets the picture; rf-2 cannot start the clock
     assert live.picture == Picture(None, ())  # no states until the clock starts
+    live.take_sensor_changes()
     live.ingest(status(ts=T0 + 60_000))
     assert live.picture.sensors == all_ok(T0 + 60_000)  # the booting report is forgotten
+    assert SensorHealth("tower-e", "ok", T0 + 60_000) in live.take_sensor_changes()  # the log says so too
     for _ in range(5):
         next_step(live)
     assert sensor_state(live.picture, "tower-e") == SensorHealth("tower-e", "silent", T0 + 60_000)
@@ -470,7 +472,7 @@ def test_a_feed_reconnect_starts_every_sensor_over(live: LiveState) -> None:
 
 def test_each_sensor_change_is_taken_once_in_order(live: LiveState) -> None:
     live.ingest(status(ts=T0))
-    assert live.take_sensor_changes() == []  # a clock start is not a change
+    assert live.take_sensor_changes() == []  # the first clock start is not a change
     for _ in range(5):
         next_step(live)
     silent = [SensorHealth(s, "silent", T0) for s in ("tower-e", "tower-s", "tower-w", "rf-1", "rf-2")]

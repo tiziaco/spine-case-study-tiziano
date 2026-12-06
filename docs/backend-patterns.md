@@ -325,7 +325,9 @@ async def tick(state: State) -> None:
   (`LiveState._step`) checks the sensors before it builds the picture, and every picture carries each sensor's
   state. The `tracks` event and both snapshot reads bring them; there is no `sensor` event. The ingest task logs
   each change after the line that caused it, from `live.take_sensor_changes()` (`sensor_silent` at WARNING,
-  `sensor_booting` and `sensor_ok` at INFO), because the pipeline never logs.
+  `sensor_booting` and `sensor_ok` at INFO), because the pipeline never logs. A clock start after a feed reconnect
+  makes every sensor `ok`, and each one that was not gets its `sensor_ok`, so the log never says a sensor is still
+  silent while the screen shows it `ok`.
 - **A transient write failure keeps the change pending** and retries next tick, so a locked database never
   loses an alarm.
 - **A permanent failure drops that one change**, logs it and counts it on `/api/health`. Retrying it forever
@@ -714,7 +716,7 @@ pytest + pytest-asyncio.
   and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent (silent at
   5 s, the object ends at 10 s, the alarm closes as `lost`); a restart with an alarm open. For sensor states: a hole
   in the whole feed (nobody turns silent while the clock is stopped; after an 8 s hole every sensor is silent for one
-  step), a feed reconnect (every sensor `ok` again), lines that are not kept still count as messages, and a line is
+  step), a feed reconnect (every sensor `ok` again, logged for each that was not), lines that are not kept still count as messages, and a line is
   stamped with the clock it moved.
 - **Services / API**: in-memory SQLite with one shared connection, `APP_INGEST_ENABLED=false`. Service tests use
   a `session_factory` fixture without the app; route tests call the app with

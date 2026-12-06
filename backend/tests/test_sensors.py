@@ -94,15 +94,23 @@ def test_a_report_before_the_start_shows_on_the_first_check(monitor: SensorMonit
     assert monitor.check(T0) == [SensorHealth("rf-2", "booting", T0)]
 
 
-def test_clear_then_start_is_all_ok_again(monitor: SensorMonitor) -> None:
-    monitor.start(T0)
+def test_clear_then_start_is_all_ok_again_and_reports_who_was_not(monitor: SensorMonitor) -> None:
+    assert monitor.start(T0) == []  # the first start: nothing to compare with
     monitor.reported("rf-2", "booting")
-    monitor.check(T0 + 5000)
+    monitor.heard("rf-2", T0 + 1000)
+    assert [h.state for h in monitor.check(T0 + 5000)] == ["silent", "booting"]
     monitor.clear()
-    assert monitor.states() == ()
-    monitor.start(T0 + 60_000)
-    assert monitor.check(T0 + 60_000) == []
-    assert {(h.state, h.since_ms) for h in monitor.states()} == {("ok", T0 + 60_000)}
+    ok = [SensorHealth("tower-n", "ok", T0 + 60_000), SensorHealth("rf-2", "ok", T0 + 60_000)]
+    assert monitor.start(T0 + 60_000) == ok  # a change for each: the log follows the pictures
+    assert monitor.check(T0 + 60_000) == [] and list(monitor.states()) == ok
+
+
+def test_a_start_reports_only_the_sensors_that_were_not_ok(monitor: SensorMonitor) -> None:
+    monitor.start(T0)
+    monitor.heard("rf-2", T0 + 1000)
+    monitor.check(T0 + 5000)  # tower-n silent, rf-2 ok
+    monitor.clear()
+    assert monitor.start(T0 + 60_000) == [SensorHealth("tower-n", "ok", T0 + 60_000)]
 
 
 def test_a_site_with_no_sensors_has_no_states(counters: Counters) -> None:

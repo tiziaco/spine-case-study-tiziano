@@ -3,7 +3,8 @@
 A sensor is silent when no line of any kind from it has arrived for the limit (5 s), measured on the picture clock
 by arrival, never by the sensor's own timestamps. Otherwise it is in the state of its last valid heartbeat, `ok` or
 `booting`. `since_ms` is its last message for `silent`, and the second of the step that first showed the state for
-`ok` and `booting`. A clock start (process start, feed reconnect) makes every sensor `ok` and heard at that moment.
+`ok` and `booting`. A clock start (process start, feed reconnect) makes every sensor `ok` and heard at that moment:
+a change for a sensor a feed reconnect found silent or booting, so the log follows the pictures.
 """
 
 from collections.abc import Sequence
@@ -31,19 +32,25 @@ class SensorMonitor:
         self._counters = counters
         self._reported: dict[str, SensorState] = dict.fromkeys(self._ids, "ok")  # the last valid heartbeat's state
         self._heard_ms: dict[str, EpochMs] = {}  # the picture clock at its last line; empty until start()
-        self._states: dict[str, SensorHealth] = {}  # what the pictures show; empty until start()
+        self._states: dict[str, SensorHealth] = {}  # what the pictures show; empty until the first start()
 
     def clear(self) -> None:
-        """A fresh picture: no times, no states, every reported state back to ok."""
+        """A fresh picture: no times, every reported state back to ok. The states stay until the next start(), which
+        compares with them. Only a step reads them, and no step runs before the clock starts."""
         self._reported = dict.fromkeys(self._ids, "ok")
         self._heard_ms.clear()
-        self._states.clear()
 
-    def start(self, now_ms: EpochMs) -> None:
-        """The clock started: every sensor is heard now and is ok since now. Not a change: nothing to log."""
+    def start(self, now_ms: EpochMs) -> list[SensorHealth]:
+        """The clock started: every sensor is heard now and is ok since now. Returns the sensors that were not ok
+        before (after a feed reconnect), in sensors.json order, like check(). At process start: none."""
+        changes = []
         for sensor in self._ids:
+            previous = self._states.get(sensor)
             self._heard_ms[sensor] = now_ms
             self._states[sensor] = SensorHealth(sensor, "ok", now_ms)
+            if previous is not None and previous.state != "ok":
+                changes.append(self._states[sensor])
+        return changes
 
     def heard(self, sensor: object, now_ms: EpochMs | None) -> None:
         """Any parsed line. Not text: ignored. Not configured: counted. Before the clock: not stamped."""
@@ -73,5 +80,5 @@ class SensorMonitor:
         return changes
 
     def states(self) -> tuple[SensorHealth, ...]:
-        """One per configured sensor, in sensors.json order. Empty before start()."""
+        """One per configured sensor, in sensors.json order. Empty before the first start()."""
         return tuple(self._states.values())

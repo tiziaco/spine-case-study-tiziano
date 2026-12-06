@@ -19,7 +19,8 @@ ticker (runtime/ticker.py) has committed them and drops them.
 
 Each step also checks the sensors (pipeline/health.py), before the picture is built, so every picture, live and
 saved, carries each sensor's state. Any parsed line counts as a message from its sensor, stamped with the clock after
-the line is processed. A clock start (process start, feed reconnect) makes every sensor `ok` and heard.
+the line is processed. A clock start (process start, feed reconnect) makes every sensor `ok` and heard: a change for
+each sensor that was not, so the log follows what the pictures show.
 
 Each step ends by saving its picture. The last `pictures_kept` are kept, one per second, and a save is never
 rewritten: the picture at T is what the system knew at T. A feed reconnect keeps them; a new LiveState (a process
@@ -226,7 +227,7 @@ class LiveState:
         for i in range(len(times) - self._clock_quorum, -1, -1):  # the latest agreeing group first
             if times[i + self._clock_quorum - 1] - times[i] <= MAX_AHEAD_MS:
                 self.now_ms = times[i + self._clock_quorum - 1]
-                self._sensors.start(self.now_ms)
+                self._sensor_changes += self._sensors.start(self.now_ms)
                 self._start_ts.clear()
                 return
 

@@ -23,6 +23,7 @@ from app.exceptions.handlers import (
     service_exception_handler,
     validation_exception_handler,
 )
+from app.logs import setup_logging
 from app.models import Base
 from app.pipeline.live import LiveState
 from app.runtime.broadcaster import Broadcaster
@@ -31,7 +32,7 @@ from app.runtime.ticker import run_ticker
 from app.services.alarms import alarm_service
 from app.services.site import site_service
 
-logging.basicConfig(level=logging.INFO)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 

@@ -11,6 +11,7 @@ backend/
   app/
     main.py                  # app, lifespan (engine, live state, background tasks), handlers, static UI mount
     config.py                # Settings, read from env
+    logs.py                  # log format: the default one plus the `extra` fields
     db/
       engine.py              # engine, session factory, SQLite pragmas
       session.py             # DbSession (requests) + transaction() (background tasks)
@@ -679,7 +680,9 @@ logger = logging.getLogger(__name__)
 logger.info("alarm_opened", extra={"alarm_id": alarm.id, "zone_id": alarm.zone_id})
 ```
 
-- Event names are snake_case; data goes in `extra`, never in an f-string. `logging.basicConfig(level=logging.INFO)` once in `main.py`.
+- Event names are snake_case; data goes in `extra`, never in an f-string. `setup_logging()` (`app/logs.py`) once in
+  `main.py`: the stdlib default format plus the `extra` fields as `key=value`
+  (`WARNING:app.runtime.ingest:sensor_silent sensor=tower-e since_ms=…`), which the default format would drop.
 - **No per-message logs at INFO.** At ~50 msg/s they bury everything else. Data-quality events (bad line,
   repaired swap, duplicate, superseded revision, unknown sensor) increment counters on `LiveState`; `/api/health` exposes them and
   the ticker logs a `pipeline_stats` summary every 60 s.

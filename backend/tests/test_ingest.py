@@ -1,9 +1,10 @@
-"""The ingest task's log lines. The stream loop itself needs a server and is not tested here."""
+"""The ingest task's log lines, and how log lines are printed. The stream loop needs a server: not tested here."""
 
 import logging
 
 import pytest
 
+from app.logs import ExtraFormatter
 from app.runtime.ingest import log_sensor_changes
 from tests.lines import T0, live_state, status
 
@@ -24,3 +25,23 @@ def test_each_sensor_change_is_logged_once(caplog: pytest.LogCaptureFixture) -> 
         ("WARNING", "sensor_silent", "tower-e", T0 + 200),
         ("INFO", "sensor_ok", "tower-e", T0 + 7000),
     ]
+
+
+def test_the_log_output_shows_the_extra_fields() -> None:
+    record = logging.makeLogRecord(
+        {
+            "name": "app.runtime.ingest",
+            "levelname": "WARNING",
+            "msg": "sensor_silent",
+            "sensor": "tower-e",
+            "since_ms": T0,
+        }
+    )
+    assert ExtraFormatter(logging.BASIC_FORMAT).format(record) == (
+        f"WARNING:app.runtime.ingest:sensor_silent sensor=tower-e since_ms={T0}"
+    )
+
+
+def test_a_record_without_extra_fields_is_unchanged() -> None:
+    record = logging.makeLogRecord({"name": "app.runtime.ingest", "levelname": "WARNING", "msg": "stream_ended"})
+    assert ExtraFormatter(logging.BASIC_FORMAT).format(record) == "WARNING:app.runtime.ingest:stream_ended"

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A hiring case study ("Live site picture", task in `BRIEF.md`): a service that consumes a live sensor feed, raises zone-intrusion alarms, and serves an operator UI (live map, alarm list with acknowledge, 15-minute timeline). The candidate will walk through the code in an interview, so prefer small, explainable code over breadth.
 
-**Current state: design documents only.** `backend/`, `frontend/`, `Dockerfile` and `docker-compose.yml` do not exist yet. The design is fixed in these docs, which are the source of truth. Read the relevant one before writing code, and update it (or `DECISIONS.md`) when a decision changes:
+**Current state: scaffold.** `backend/`, `frontend/`, `Dockerfile`, `docker-compose.yml` and `Makefile` exist; infrastructure is in place (config, DB, exceptions, models, broadcaster, `/api/events`, `/api/health`, static mount; frontend providers, fetcher, query client, screen loader). Not written yet: `pipeline/`, `services/`, `runtime/ingest.py` + `ticker.py`, the other API routes, the map/alarms/timeline UI. The design is fixed in these docs, which are the source of truth. Read the relevant one before writing code, and update it (or `DECISIONS.md`) when a decision changes:
 
 | File | Read it for |
 |---|---|
@@ -32,14 +32,16 @@ curl -s 127.0.0.1:8700/status            # replay position
 
 The replay clock starts on the **first** client connection and never rewinds; restart the server to replay from the start. A reconnecting client misses what was sent while away. After the recording ends the server accepts connections and closes them with no data.
 
-Planned (per `README.md`, once code exists):
+App (`make help` lists everything; the Makefile unexports the root `VIRTUAL_ENV` so `backend/` uses its own venv):
 
 ```sh
-docker compose up                                      # replay + app on http://localhost:8000
-docker compose down -v                                 # -v wipes the SQLite volume (alarms/acks)
-cd backend && uv run uvicorn app.main:app --port 8000  # API (dev)
-cd frontend && npm run dev                             # UI on :3000, rewrites /api → :8000
-cd frontend && npm run build                           # next build: the real check that static export works
+make install                  # uv sync (backend) + npm ci (frontend)
+make dev                      # replay + API (--reload) + UI on :3000 (rewrites /api → :8000); SPEED=10 for 10x
+make test                     # pytest + vitest;  single test: cd backend && uv run pytest tests/test_x.py::test_y
+make lint                     # ruff check/format --check + eslint + tsc;  `make format` auto-fixes backend
+make build                    # next build: the real check that static export works
+make check                    # lint + test + build
+make up / make reset          # docker compose up --build / down -v (wipes the SQLite volume)
 ```
 
 Tests: backend pytest + pytest-asyncio in `backend/tests/`; frontend Vitest + Testing Library (jsdom).
@@ -60,7 +62,7 @@ Invariants that span several files and are easy to break:
 - **Layering**: `api` → `services` → `models`/`db`/`pipeline`; `runtime` → `services`/`pipeline`. A service's repository is private to it; `picture` → `alarms`, never back. Services never touch the session directly; repositories never commit.
 - **Correlation is required**: each real intrusion is seen by 3–6 sensors with separate per-sensor `track_id`s. One intrusion must open exactly one alarm.
 - **No geometry in the browser**: buffers (metric, UTM 32N), polygon holes and point-in-zone live in the backend; `/api/site` sends zones with buffers applied.
-- **Frontend**: `app/` holds route files only (`layout.tsx`, `page.tsx`) and declares no components; global CSS is `src/styles/globals.css`. `"use client"` only in `components/providers.tsx` and `components/operator-screen-loader.tsx` (loads the screen with `ssr: false`); the backend client is `src/lib/api/<resource>.ts` (types, query keys, requests, hooks together; no `types/` folder). Components use those hooks, never `fetch`/`EventSource` directly. TS types mirror Pydantic schemas field for field (snake_case); change both in the same commit. `staleTime: Infinity` so refetches never overwrite newer SSE data. Server error text never reaches the UI; copy lives in `lib/messages.ts`. UI primitives come from shadcn (`components/ui/`, added via the CLI), not hand-written; shadcn uses the **Base UI** variant (`render` prop, not `asChild`). Times shown in site timezone with UTC offset (the recording crosses a DST change).
+- **Frontend**: `app/` holds route files only (`layout.tsx`, `page.tsx`) and declares no components; global CSS is `src/styles/globals.css`. `"use client"` only in `components/providers.tsx` and `components/screen/operator-screen-loader.tsx` (loads the screen with `ssr: false`); the backend client is `src/lib/api/<resource>.ts` (types, query keys, requests, hooks together; no `types/` folder). Components use those hooks, never `fetch`/`EventSource` directly. TS types mirror Pydantic schemas field for field (snake_case); change both in the same commit. `staleTime: Infinity` so refetches never overwrite newer SSE data. Server error text never reaches the UI; copy lives in `lib/messages.ts`. UI primitives come from shadcn (`components/ui/`, added via the CLI), not hand-written; shadcn uses the **Base UI** variant (`render` prop, not `asChild`). Times shown in site timezone with UTC offset (the recording crosses a DST change).
 
 ## Data gotchas (details in `docs/data-notes.md`)
 

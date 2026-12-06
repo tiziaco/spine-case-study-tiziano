@@ -1,0 +1,32 @@
+services:
+  replay:
+    image: python:3.13-slim
+    working_dir: /replay
+    volumes:
+      - ./replay_server.py:/replay/replay_server.py:ro
+      - ./data:/replay/data:ro
+    # 0.0.0.0 so the backend container can reach it. REPLAY_SPEED=10 docker compose up for a sped-up run.
+    command: ["python", "replay_server.py", "--host", "0.0.0.0", "--speed", "${REPLAY_SPEED:-1}"]
+    ports:
+      - "8700:8700"
+    healthcheck:
+      # A bare TCP connect: GET /status would start the replay clock.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8700), 1)"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  backend:
+    build: .
+    environment:
+      APP_STREAM_URL: http://replay:8700/stream
+    ports:
+      - "8000:8000"
+    volumes:
+      - app-data:/app/var # SQLite: alarms and acks. `docker compose down -v` wipes it.
+    depends_on:
+      replay:
+        condition: service_healthy
+
+volumes:
+  app-data:

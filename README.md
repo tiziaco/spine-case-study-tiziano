@@ -2,7 +2,7 @@
 
 A service that turns a live sensor feed into alarms, and an operator screen with a live map, the alarm list and a 15-minute timeline. The task is in [`BRIEF.md`](BRIEF.md).
 
-> **Status:** design documents only. The code is not written yet, so the commands below describe the planned setup.
+> **Status:** scaffold. The app starts, serves the UI and `/api/health`, and builds in Docker; the pipeline, alarms and screen are not written yet.
 
 ## Run
 
@@ -25,7 +25,15 @@ Alarms and acknowledgements are stored in SQLite on a Docker volume, and the rec
 
 ## Develop
 
-Three terminals:
+Needs `uv`, Node 24 and `make`. Run `make help` for every target.
+
+```sh
+make install      # backend (uv) and frontend (npm) dependencies
+make dev          # replay (:8700) + API (:8000) + UI on http://localhost:3000; Ctrl-C stops all three
+make check        # lint, typecheck, tests, static-export build
+```
+
+`make dev` runs these three, which also work on their own in separate terminals:
 
 ```sh
 python3 replay_server.py                               # the feed, on :8700
@@ -35,7 +43,7 @@ cd frontend && npm run dev                             # the UI, on http://local
 
 In development the Next.js dev server rewrites `/api` to the backend, so the browser uses the same relative URLs as in the Docker build.
 
-`python3 replay_server.py --speed 10` plays the feed ten times faster.
+`python3 replay_server.py --speed 10` (or `make dev SPEED=10`) plays the feed ten times faster. With Docker: `REPLAY_SPEED=10 docker compose up`.
 
 ## Documents
 

@@ -116,6 +116,7 @@ backend/tests/      stage tests fed from data/replay.txt
 frontend/           Next.js app, static export (next build → out/)
 Dockerfile          Node stage builds frontend/out; Python stage runs the backend and serves it
 docker-compose.yml  replay + backend
+Makefile            dev shortcuts: `make help`
 ```
 
 Code conventions: [`backend-patterns.md`](backend-patterns.md), [`frontend-patterns.md`](frontend-patterns.md).

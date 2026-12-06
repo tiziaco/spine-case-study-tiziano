@@ -10,8 +10,8 @@ A hiring case study ("Live site picture", task in `BRIEF.md`): a service that co
 
 | File | Read it for |
 |---|---|
-| `DECISIONS.md` | Stack, storage, transport choices and why; **What I did not verify** (a required hand-in section) |
-| `docs/architecture.md` | Pipeline stages, state, API endpoints, SSE events, planned layout |
+| `DECISIONS.md` | Business-logic decisions (headings, filled in as built), a short system summary, **What I did not verify** (a required hand-in section) |
+| `docs/architecture.md` | Pipeline stages, state, API endpoints, SSE events, connection flow and its known gap, planned layout |
 | `docs/data-notes.md` | Data issues `#1`–`#13` and the ground-truth intrusion table used by tests |
 | `docs/backend-patterns.md` | Backend structure, layering rules, ticker/broadcaster/session code patterns |
 | `docs/frontend-patterns.md` | Frontend structure, static-export constraints, TanStack Query + SSE patterns |

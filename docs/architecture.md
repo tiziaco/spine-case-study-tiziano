@@ -86,6 +86,11 @@ SSE events:
 | `alarm` | opened / updated / closed / acknowledged | full alarm record |
 | `sensor` | health changes | sensor id, state, last seen |
 
+- `tracks` is a 1 Hz batch, not one event per raw detection (~50/s, with duplicates and corrections).
+- All `alarm` events have one publisher, the 1 Hz ticker, which reads each changed alarm back from the database
+  after commit. An ack therefore reaches the other screens within a second, and two writers can never publish
+  the same alarm out of order.
+
 ## Frontend
 
 Next.js (App Router, static export) with React + TypeScript, Leaflet for the map, TanStack Query for server state.
@@ -98,17 +103,23 @@ The build produces plain files; the screen itself runs only in the browser.
 - **Timeline:** slider over the last 15 min. *Live* mode follows SSE; dragging switches to *review* mode and
   renders `GET /api/snapshot?at=T`. One click returns to live.
 
-Connection flow: load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`.
-Every reconnect repeats the read, so a dropped connection never leaves a stale map. One gap remains (an event
-that lands while the read is in flight); it is described in `DECISIONS.md` §3.
-
 **Server state: TanStack Query.** One cache for everything that comes from the backend: REST responses are
 queries, the ack is a mutation, and SSE events are written into the same cache (`setQueryData`), so components
 read live and fetched data the same way. It also gives us the reconnect re-snapshot (invalidate the query) and
 smooth timeline scrubbing (snapshots cached per `T`, previous frame kept while the next loads) without custom code.
 UI state (live/review mode, scrubber position, selection) stays in React state.
 
-## Repository layout (planned)
+### Connection flow
+
+Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`. Every reconnect
+repeats the read, so a dropped connection never leaves a stale map.
+
+**Known gap.** An event that arrives while the read is in flight is applied, then overwritten by the older
+response. `tracks` corrects itself within a second. A one-off alarm event (closed, acknowledged) stays stale
+until that alarm changes again or the page reconnects. The window is one request on the site LAN. Closing it
+needs a version on each alarm so the client keeps the newer record. Not built.
+
+## Repository layout
 
 ```
 backend/app/        FastAPI app: ingest, pipeline stages, services, api

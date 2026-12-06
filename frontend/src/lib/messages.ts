@@ -11,8 +11,11 @@ export const messages = {
     ok: "Backend up",
     down: "Backend unreachable",
   },
+  map: {
+    unavailable: "The site map could not be loaded.",
+    buffer: (zone: string, metres: number) => `${zone}: ${metres} m buffer`,
+  },
   placeholders: {
-    map: "Map",
     alarms: "Alarms",
     timeline: "Timeline",
   },

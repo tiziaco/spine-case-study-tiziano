@@ -25,7 +25,7 @@ frontend/
         operator-screen.tsx          # the one screen: map | alarm panel, timeline bar, connection banner
         operator-screen.test.tsx
       ui/                      # shadcn primitives (Base UI variant)
-      map/                     # site-map.tsx, zone-layer.tsx, object-markers.tsx
+      map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
       alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
       timeline/                # timeline-bar.tsx
       connection/              # connection-banner.tsx
@@ -33,7 +33,7 @@ frontend/
       api/                     # the backend client, one module per backend resource
         fetcher.ts             # apiFetch + ApiError
         query-provider.tsx     # QueryClient + central error toasts
-        site.ts                # zones, sensors (static)
+        site.ts                # zones, sensors, timezone (static); ObjectClass
         picture.ts             # live picture + snapshot at T
         alarms.ts              # alarm list + acknowledge
         events.ts              # SSE: event types, cache updates, useEventStream
@@ -153,9 +153,9 @@ types, keys, requests, hooks.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "./fetcher"
 
+import type { ObjectClass } from "./site"   // declared with the zones' alarm_classes, the first user
+
 // Types mirror the backend's Pydantic models field for field, snake_case included.
-export const OBJECT_CLASSES = ["drone", "person", "vehicle", "bird", "unknown"] as const
-export type ObjectClass = (typeof OBJECT_CLASSES)[number]
 
 export type Ack = { operator: string; acked_at: string; acked_at_ms: number }
 export type Alarm = {
@@ -583,4 +583,5 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
   the time formatters, `toastForError` (one case per status and error code).
 - **Components that branch**: the alarm list (loading, empty, acked vs not), the connection banner (live,
   reconnecting, stale). Mock the hook from `lib/api/<resource>.ts` (`vi.mock("@/lib/api/alarms")`), not `fetch`, and
-  assert on what the operator sees.
+  assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
+  tests mock `components/map/site-map` and check it gets the site.

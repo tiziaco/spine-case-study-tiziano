@@ -71,7 +71,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/site` | Zones (GeoJSON) and sensors. Static. |
+| GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
 | GET | `/api/snapshot?at=<ts>` | Objects (each with the alarms it is part of) and sensor health at `ts` (default: now). Used on connect and by the timeline. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |

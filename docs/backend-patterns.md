@@ -31,12 +31,13 @@ backend/
     services/
       alarms/                # service.py, repository.py, exceptions.py, __init__.py
       picture/               # snapshot at T from LiveState + active alarms; no repository
+      site/                  # startup: reads site.geojson + sensors.json, builds SiteOut; no repository
     runtime/
       ingest.py              # stream reader, reconnect loop
       ticker.py              # 1 Hz: persist alarm changes, publish SSE
       broadcaster.py         # SSE fan-out
     api/
-      deps.py                # DbSession, Live, Broadcaster, ChangedAlarms dependencies
+      deps.py                # DbSession, Live, Site, Broadcaster, ChangedAlarms dependencies
       router.py              # mounts route files under /api
       routes/                # site.py, snapshot.py, alarms.py, events.py, health.py
   tests/
@@ -133,7 +134,9 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
 
     app.state.session_factory = create_session_factory(engine)
-    app.state.live = LiveState.load(settings)
+    zones = site_service.load_zones(settings.data_dir)          # read once, shared by map and alarm check
+    app.state.site = site_service.site_out(settings.data_dir, zones)
+    app.state.live = LiveState.load(settings, zones)
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()   # ids of alarms committed but not yet published (see Ticker)
 
@@ -314,7 +317,8 @@ if settings.static_dir.is_dir():
 
 Request path: route → service → repository. Background path: ticker → service → repository.
 
-- Both are stateless classes with `@staticmethod async` methods and a module-level singleton.
+- Both are stateless classes with `@staticmethod async` methods and a module-level singleton. The exception is
+  `site`: it only reads two small files once at startup, with no DB, so its methods are sync.
 - `session: AsyncSession` is the first parameter on every method that touches the DB.
 - Services decide and raise. They never call `select()`, `session.get()` or `session.execute()`.
 - Repositories own all DB access, return `X | None`, and never raise for "not found".

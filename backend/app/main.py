@@ -16,6 +16,7 @@ from app.exceptions.handlers import (
 )
 from app.models import Base
 from app.runtime.broadcaster import Broadcaster
+from app.services.site import site_service
 
 logging.basicConfig(level=logging.INFO)
 
@@ -29,6 +30,9 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)  # no migrations: two tables, created on start
 
     app.state.session_factory = create_session_factory(engine)
+    # Static site, loaded once. The same zones will go to LiveState, so map and alarm check share one set of shapes.
+    zones = site_service.load_zones(settings.data_dir)
+    app.state.site = site_service.site_out(settings.data_dir, zones)
     app.state.broadcaster = Broadcaster()
     app.state.changed_alarms = set()  # ids of alarms committed but not yet published (see the ticker)
 

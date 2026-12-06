@@ -1,4 +1,4 @@
-"""Hand-written feed lines for pipeline tests."""
+"""Hand-written feed lines, zones and alarm changes for tests."""
 
 import json
 
@@ -38,6 +38,16 @@ def detection(
 
 def status(sensor: str = "tower-n", ts: float = T0, state: str = "ok") -> str:
     return json.dumps({"type": "status", "sensor": sensor, "ts": ts, "state": state})
+
+
+def zone_feature(zone_id: str, classes: list[str], west: float, south: float, east: float, north: float) -> dict:
+    """A square zone as a site.geojson feature, named after its id."""
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]  # lon, lat
+    return {
+        "type": "Feature",
+        "properties": {"id": zone_id, "name": zone_id, "alarm_classes": classes},
+        "geometry": {"type": "Polygon", "coordinates": [ring]},
+    }
 
 
 def cleaned(line: str) -> Detection:

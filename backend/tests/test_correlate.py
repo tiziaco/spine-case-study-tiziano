@@ -180,3 +180,11 @@ def test_an_object_with_no_fresh_track_holds_its_position_and_can_still_be_joine
     assert add(c, tracks, east, now_ms=T0 + 2000) == first  # matched against the held position
     [obj] = c.objects(tracks, T0 + 3000)
     assert (obj.lat, obj.lon) == (east.lat, east.lon)  # only the fresh track moves it
+
+
+def test_an_object_is_fresh_while_a_track_was_updated_in_the_last_3_s() -> None:
+    c, tracks = correlator(), []
+    add(c, tracks, track("tower-n", P, seen_ms=T0))
+    [at_3_s] = c.objects(tracks, T0 + 3000)
+    [at_4_s] = c.objects(tracks, T0 + 4000)
+    assert (at_3_s.fresh, at_4_s.fresh) == (True, False)

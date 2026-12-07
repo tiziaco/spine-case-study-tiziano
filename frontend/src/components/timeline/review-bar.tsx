@@ -14,8 +14,8 @@ type ReviewBarProps = {
   onBackToLive: () => void
 }
 
-// Shown in review only. It names the picture on screen, which is older than T inside a feed gap, and holds the
-// one way back to live.
+// Shown in review only. It names the picture on screen, which is older than T inside a feed gap (newer before the
+// left end), and holds the one way back to live.
 export function ReviewBar({ reviewAtMs, picture, loading, failed, replayingLabel, liveAtMs, timeZone, onBackToLive }: ReviewBarProps) {
   const time = (ms: number) => formatSiteTime(ms, timeZone)
   const { review } = messages
@@ -32,7 +32,7 @@ export function ReviewBar({ reviewAtMs, picture, loading, failed, replayingLabel
     if (liveAtMs !== null) parts.push(review.ago(formatDuration(picture.at_ms, liveAtMs)))
     if (loading) parts.push(review.loadingNext)
   } else {
-    parts = [review.at(time(picture.at_ms)), review.gap(time(reviewAtMs))] // a save older than T: a feed gap
+    parts = [review.at(time(picture.at_ms)), review.gap(time(reviewAtMs))] // a feed gap (a save older than T), or T before the left end (the oldest save)
   }
 
   if (replayingLabel !== null) parts.unshift(review.replaying(replayingLabel))

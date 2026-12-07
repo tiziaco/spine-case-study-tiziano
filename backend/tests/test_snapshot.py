@@ -58,8 +58,8 @@ async def test_at_returns_the_saved_picture_at_or_before_it(client: httpx.AsyncC
     at_5_s = await at(T0 + 5000)
     assert (at_5_s["at_ms"], len(at_5_s["objects"])) == (T0 + 5000, 1)
     assert (await at(32_503_680_000_000))["at_ms"] == T0 + 5000  # the year 3000: the newest save
-    for too_early in (T0 - 1, -1):
-        assert await at(too_early) == {"at_ms": None, "oldest_at_ms": T0, "objects": [], "sensors": []}
+    for too_early in (T0 - 1, -1):  # before the left end, which the browser may know a tick late: the oldest save
+        assert await at(too_early) == {"at_ms": T0, "oldest_at_ms": T0, "objects": [], "sensors": OK_SINCE_T0}
 
 
 async def test_at_with_nothing_saved_is_the_empty_picture(client: httpx.AsyncClient) -> None:

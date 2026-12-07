@@ -15,8 +15,11 @@ class PictureService:
 
     @staticmethod
     def at(live: LiveState, at_ms: int) -> PictureOut:
-        """The saved picture at or before `at_ms`, with its own time. None saved: the empty picture."""
-        return _out(live, live.saved_at(at_ms) or Picture(None, ()))
+        """The saved picture at or before `at_ms`, with its own time. None saved: the empty picture.
+        Before the oldest save: the oldest, as the future gives the newest. The browser learns the left end from the
+        last `tracks` event, up to a tick late, so a replay or a drag to the left end may ask for a dropped second."""
+        oldest = live.oldest_at_ms
+        return _out(live, live.saved_at(at_ms if oldest is None else max(at_ms, oldest)) or Picture(None, ()))
 
 
 def _out(live: LiveState, picture: Picture) -> PictureOut:

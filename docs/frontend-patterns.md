@@ -1,7 +1,7 @@
 # Frontend patterns
 
 A Next.js app (App Router) exported as static files and served by the FastAPI backend described in
-[`backend-patterns.md`](backend-patterns.md). One operator screen: live map, alarm list, timeline. One route,
+[`backend-patterns.md`](backend-patterns.md). One operator screen: live map, alarm queue, timeline. One route,
 no login screen. Adapted from the Genie Platform web app.
 
 Stack: Next.js (static export), React 19, TypeScript, TanStack Query v5, Tailwind + shadcn on Base UI,
@@ -18,18 +18,23 @@ frontend/
       layout.tsx               # html shell, global CSS, <Providers>
       page.tsx                 # the only route: renders <OperatorScreenLoader />
     components/
-      providers.tsx            # "use client": QueryProvider + Toaster (app-wide, so not in a feature folder)
+      providers.tsx            # "use client": ThemeProvider + QueryProvider + Toaster (app-wide, so not in a feature folder)
       screen/
         operator-screen-loader.tsx   # "use client": loads the operator screen in the browser only
         operator-screen-skeleton.tsx # shown in the exported HTML until the screen loads
-        operator-screen.tsx          # the one screen: map | sensor block and alarm panel, timeline bar, connection banner
+        operator-screen.tsx          # the one screen: top bar, alarm queue | map, timeline bar, connection banner
+        top-bar.tsx                  # title, mode / connection / sensors pills, theme menu, the operator
         operator-screen.test.tsx
-      ui/                      # shadcn primitives (Base UI variant); slider.tsx for the timeline
-      map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx
-      alarms/                  # alarm-list.tsx, alarm-row.tsx, alarm-list.test.tsx
-      timeline/                # timeline-bar.tsx (the slider), review-bar.tsx (the amber bar in review)
-      connection/              # connection-banner.tsx (useConnectionProblem + the banner), connection-pill.tsx (header)
-      sensors/                 # sensor-faults.tsx: the sensor block
+      ui/                      # shadcn primitives (Base UI variant): slider, popover, dropdown-menu, tooltip, collapsible…
+      map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx,
+                               # alarm-pin.tsx (a numbered alarm), map-focus.tsx (Show on map)
+      alarms/                  # alarm-queue.tsx (the groups), next-up-card.tsx, queue-row.tsx, alarm-badge.tsx,
+                               # use-acknowledge.ts (ack + toast)
+      timeline/                # timeline-bar.tsx (the slider and alarm spans), review-bar.tsx (the blue bar in review),
+                               # mode-chip.tsx (LIVE + clock, or REVIEW + T)
+      connection/              # connection-banner.tsx (useConnectionProblem + the banner), connection-pill.tsx
+      sensors/                 # sensor-status.tsx: the sensors pill and its popover
+      theme/                   # theme-menu.tsx: Auto / Dark / Light
     lib/
       api/                     # the backend client, one module per backend resource
         fetcher.ts             # apiFetch + ApiError
@@ -39,12 +44,13 @@ frontend/
         alarms.ts              # alarm list + acknowledge
         events.ts              # SSE: event types, cache updates, useEventStream
       messages.ts              # all user-facing copy, including error copy
-      operator.ts              # the signed-in operator: a fixed demo user
+      operator.ts              # the signed-in operator: a fixed demo user, and its initials
+      highlight.ts             # Highlight: the alarm or sensor the operator points at (list, popover, map)
       time.ts                  # site-time formatting, durations
-      map-style.ts             # colours and styles for zones, objects, alarms
+      map-style.ts             # Leaflet class names, widths and dashes; object and alarm-pin icons (no colours)
       utils.ts                 # cn()
     styles/
-      globals.css              # Tailwind entry + shadcn theme variables, imported once in layout.tsx
+      globals.css              # Tailwind entry, fonts, design tokens (light + dark), map CSS; imported in layout.tsx
 ```
 
 Rules:
@@ -94,8 +100,8 @@ export default config
   run by the Docker build) is the check.
 - **No runtime configuration.** Every URL is relative (`/api/...`), so there are no `NEXT_PUBLIC_*` variables and
   the same build runs on any host.
-- **No external URLs at runtime.** The site is offline: no CDN fonts, scripts or icons. Use system fonts or
-  `next/font/local`.
+- **No external URLs at runtime.** The site is offline: no CDN fonts, scripts or icons. Fonts are bundled from
+  `@fontsource` packages (below).
 - **SSE through the dev rewrite.** Checked with `curl`: the rewrite holds the response headers until the first
   body byte, then streams. `EventSource` only opens on the headers, so the backend sends a `: connected` comment
   as soon as a client subscribes. The rewrite also **gzips** the stream when the browser accepts it, and a
@@ -104,7 +110,11 @@ export default config
   a backend that dies uncleanly turns into a 500 (`EventSource` closes for good, the hook reopens it), and a
   backend that shuts down gracefully keeps the browser's stream open until it exits. Production has no proxy.
 - **No `next/font/google`.** It downloads the font at build time, so an offline build would fail. The shadcn CLI
-  adds Geist this way on `init`; it was replaced with a system font stack in `globals.css`.
+  adds Geist this way on `init`; it was replaced. Barlow (text, 400–700) and JetBrains Mono (times, durations,
+  numbers, 400–600) come from `@fontsource/barlow` and `@fontsource/jetbrains-mono`: one CSS `@import` per weight at
+  the top of `globals.css`. Tailwind inlines them and Turbopack copies the `.woff2`/`.woff` files to
+  `out/_next/static/media/`, referenced by relative URLs. Each weight brings every subset; the browser downloads only
+  the ones its text needs (`unicode-range`). `tokens.test.ts` fails on any `http(s)://` in `globals.css`.
 
 ### The screen runs in the browser only
 
@@ -212,15 +222,23 @@ export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | 
   return i === -1 ? [...list, alarm] : list.with(i, { ...alarm, ack: alarm.ack ?? list[i].ack })
 }
 
-// Three groups, each oldest first: unacknowledged (open or closed), acknowledged and open, closed and acknowledged.
-export function sortAlarms(alarms: Alarm[]): Alarm[]
-
 // Drops a closed, acknowledged alarm 15 minutes of picture clock after it closed; with no clock, keeps everything.
 export function visibleAlarms(alarms: Alarm[], atMs: number | null): Alarm[]
 
-// Object id → "unacknowledged" | "acknowledged"; "unacknowledged" wins. atMs null: from open alarms (live).
-// atMs = T: as of T (review), see "Live and review mode".
-export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmLook>
+// The work queue over visibleAlarms: next = the oldest unacknowledged (open or closed), waiting = the other
+// unacknowledged ones, inHand = acknowledged and open (oldest first), closed = acknowledged and closed (newest first).
+export function queueGroups(alarms: Alarm[], atMs: number | null): QueueGroups
+
+// Alarm id → its number for this browser session: new ids get max + 1, … in opened order; never reused or changed.
+// Returns `prev` itself when nothing is new. useAlarmLabels keeps the map in state (see "Alarm queue").
+export function assignLabels(prev: AlarmLabels, alarms: Alarm[]): AlarmLabels
+
+// Object id → { alarm, look }; an unacknowledged alarm wins, then the oldest opened. atMs null: from open alarms
+// (live). atMs = T: as of T (review), see "Live and review mode".
+export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmMark>
+
+// The timeline's spans: numbered alarms over the range, clipped, in at most 3 lanes (no free lane: the third).
+export function alarmSpans(alarms: Alarm[], range: TimelineRange, labels: AlarmLabels): AlarmSpan[]
 ```
 
 ```ts
@@ -272,6 +290,9 @@ export function useSnapshot(atMs: number | null) {
 
 // From max(oldest_at_ms, at_ms − 15 min) to the live at_ms; null when there is nothing to scrub over.
 export function timelineRange(live: Picture | undefined): TimelineRange | null
+
+// Every sensor, for the sensors popover: not ok first (oldest first, then id), then the ok ones by id.
+export function sensorRows(picture: Picture | undefined): SensorHealth[]
 ```
 
 - No alarm data on a picture. The map takes its highlight from the alarm list (`alarmedObjects(alarms, atMs)`),
@@ -387,7 +408,7 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
 ```
 
 - `useEventStream` is called **once**, in `operator-screen.tsx`. Its result goes to `useConnectionProblem`, whose
-  text feeds the connection banner and hides the sensor block, and `status !== "connecting"` enables `usePicture`:
+  text feeds the connection banner and greys the sensors pill, and `status !== "connecting"` enables `usePicture`:
   site, then events, then the snapshot.
 - `EventSource` reconnects by itself after network errors, but gives up for good if the server answers with
   an error status (`readyState === CLOSED`). The hook closes it and opens a new one after a delay.
@@ -412,22 +433,26 @@ as a toast that disappears. A site read that failed for good (a 4xx, not retried
 map that never comes, and the map area says it could not be loaded. Live queries use `meta: { silentError: true }` so the central handler doesn't also
 toast them.
 
-The header's connection pill says whether the screen is connected: *Connecting…*, *Connected* or *Server
+The top bar's connection pill says whether the screen is connected: *Connecting…*, *Feed connected* or *Server
 unreachable*. The event stream's status decides (`connectionState` in `connection-pill.tsx`); before the stream is
 tried, a site read that has failed already counts as unreachable. Not `/api/health`: a one-off read never updates,
 and polling it is a second check that can disagree with the stream. Connected, a green ring goes out from the dot
 once per new picture (each change of `freshAt`), so the operator sees pictures arriving; none under reduced motion.
-Unreachable uses the banner's red.
+Unreachable is amber, like the banner: degraded, not an alarm. While the banner shows, an amber hatch lies over the
+map (`stale-hatch`), so a frozen picture never looks live.
 
-### Sensor block
+### Sensors pill
 
-A block pinned at the top of the alarm panel, one row per sensor that is `booting` or `silent`, oldest first, then
-by id (`sensorFaults` in `lib/api/picture.ts`). A row shows the sensor's id and state, then since when: the site
-time of `since_ms` and the duration to the live `at_ms`, both on the picture clock. It clears when the sensor is
-`ok` again and needs no acknowledgement. The block always reads the live picture, like the alarm list; in review its
-title reads `Sensors · live`. It is hidden while the connection banner shows, because then the states are out of
-date. The sensor's map marker follows the picture on screen: hollow when booting, grey and dashed when silent, so in
-review the markers show the states at `T`. Its copy goes in `messages.ts` like the rest.
+The third pill in the top bar (`SensorStatus` in `components/sensors/sensor-status.tsx`): grey *Sensors N of M ok*
+while every sensor is ok, amber while one is `booting` or `silent`. It never names sensors. With no live picture it
+says *Sensors* with no count, never "0 of 0". Clicking opens a popover listing every sensor (`sensorRows`): the ones
+that are not ok first, oldest first, with their state, since when (site time of `since_ms`) and for how long (to
+the live `at_ms`, both on the picture clock); then the ok ones, grey. Booting and silent are both amber: silent is
+dashed, booting a solid outline, like the map markers. Hovering or focusing a row highlights that sensor on the map
+(a thicker outline). The pill always reads the live picture, like the alarm queue; while the connection banner
+shows, the states are out of date, so the pill is grey and the popover is titled *Last known · time*. A sensor
+state needs no acknowledgement. The sensor's map marker follows the picture on screen, so in review the markers
+show the states at `T`.
 
 ## Live and review mode
 
@@ -445,11 +470,15 @@ const alarmed = useMemo(
 
 - **Live** (`null`): the map renders the live picture, kept current by SSE.
 - **Review** (`T`): dragging the timeline sets `T`; the map renders the saved picture at `T`. Two queries run: the
-  live one keeps updating from SSE (the alarm list's durations and the slider's right end read it, and "back to
+  live one keeps updating from SSE (the queue's durations and the slider's right end read it, and "back to
   live" is instant), and the snapshot. With no frame yet the map is empty, never the live picture.
-- The **alarm list stays live in both modes**: reviewing the past must not hide a new alarm. In review its title
-  reads `Alarms · live`. The connection banner and the sensor block keep their place and their rules: they report
-  on the live side.
+- **Review is blue**: the mode pill reads REVIEW and `T`, the map gets a blue frame, the review bar is blue.
+- The **alarm queue stays live in both modes**: reviewing the past must not hide a new alarm. The connection
+  banner and the sensors pill keep their rules: they report on the live side.
+- **Alarm spans** sit above the slider (`alarmSpans`): each numbered alarm from opened to closed (or the right end
+  while open), open red and closed grey, its number above its start, in at most three 4 px lanes; a span with no
+  free lane shares the third, so the bar never grows. They use the label's thumb-centre maths. The right end is a
+  *Live* button, which also drops a pending send.
 - **The range** is `timelineRange(live)`: from `max(oldest_at_ms, at_ms − 15 min)` to the live `at_ms`. After a
   backend restart it starts at the first save; after a feed gap 900 saves reach back further than 15 minutes, which
   is why the `max`. It is `null` (slider disabled) with no clock, nothing saved, a single save, or a clock behind the
@@ -462,7 +491,7 @@ const alarmed = useMemo(
   it. The label sits at the thumb's centre, which the slider keeps inside the track (`thumbAlignment="edge"`), and
   never hangs past either end. A range that goes `null` mid-drag replaces the slider, so its release never comes:
   the bar then forgets the thumb (a pending send still goes).
-- **The review bar** (amber, across the top of the map, with an amber frame around it) names the picture on screen
+- **The review bar** (blue, across the top of the map, with a blue frame around it) names the picture on screen
   and holds the one "Back to live" button: the save at `T` and how long ago on the picture clock; a save older than
   `T` (a feed gap) with both times; no save at or before `T` (`at_ms: null`); the first read in flight; the next
   frame loading (`isPlaceholderData`); a failed read.
@@ -552,64 +581,57 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 ## Using the hooks
 
 The screen owns the alarm list: it calls `useAlarms` (enabled like the picture, once the stream is open) and
-passes the data down, to the list and, through `alarmedObjects`, to the map. Two callers would be two owners.
+passes the data down, to the queue and, through `alarmedObjects`, to the map. Two callers would be two owners.
+It also owns the two bits of UI state the queue and the map share: the highlight and the map focus request.
 
 ```tsx
 // components/screen/operator-screen.tsx
 const alarms = useAlarms({ enabled: stream.status !== "connecting" })
-// Live: alarmedObjects(alarms.data ?? NO_ALARMS, null). Review: as of the picture on screen ("Live and review mode").
-// <SiteMap … alarmed={alarmed} />
-// <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} />
+const labels = useAlarmLabels(alarms.data)                       // session numbers: row badge, pin, span
+const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)   // the map needs groups.next
+const [highlight, setHighlight] = useState<Highlight>(null)      // { kind: "alarm" | "sensor", id } | null
+const [focus, setFocus] = useState<MapFocusRequest | null>(null) // Show on map: { lat, lon, seq }
+// <AlarmQueue groups={groups} labels={labels} highlightedAlarmId=… onHighlight=… onShowOnMap={showOnMap} />
+// <SiteMap … alarmed={alarmed} labels={labels} nextAlarmId={groups?.next?.id ?? null} highlight={highlight} focus={focus} />
 ```
 
-```tsx
-// components/alarms/alarm-list.tsx
-export function AlarmList({ alarms, site, atMs }: AlarmListProps) {
-  if (!alarms || !site) return /* two skeleton rows */
-  const shown = sortAlarms(visibleAlarms(alarms, atMs))
-  if (shown.length === 0) return <p className="text-sm text-muted-foreground">{messages.alarms.none}</p>
-  return (
-    <ul>
-      {shown.map((alarm) => (
-        <AlarmRow key={alarm.id} alarm={alarm} atMs={atMs} timeZone={site.timezone}
-          zoneName={site.zones.find((zone) => zone.id === alarm.zone_id)?.name ?? alarm.zone_id} />
-      ))}
-    </ul>
-  )
-}
-```
+### Alarm queue
 
-```tsx
-// components/alarms/alarm-row.tsx
-export function AlarmRow({ alarm, zoneName, timeZone, atMs }: AlarmRowProps) {
-  const { mutate, isPending } = useAcknowledgeAlarm()
-  const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms   // a closed alarm's duration stops
-  const acknowledge = () =>
-    mutate({ alarmId: alarm.id, operator: OPERATOR }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
-  // Badge (Open / Closed) · heading · <Button disabled={isPending}> until acknowledged
-  // since <opened> · <duration>; <reason> at <closed>; position · sensors; acknowledged by <name> at <acked_at_ms>
-}
-```
+Alarms are a work queue (`components/alarms/`):
 
-- `sortAlarms` is pure and tested: three groups, each oldest first by `opened_at_ms`: unacknowledged (open and
-  closed mixed: operators work through them in order), then acknowledged and open, then closed and acknowledged.
+- **Next up** (`NextUpCard`): the oldest unacknowledged alarm, open or closed, large: number badge, zone, class and
+  entered time, duration to the live picture clock, the sensors, a 44 px *Acknowledge* and a 44 px *Show on map*
+  icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
+  misclicks. A closed Next up shows its close reason and time, and its duration stops at the close. No shortcut.
+- **Waiting**: the other unacknowledged ones, oldest first, each with *Ack*. **In hand**: acknowledged and open,
+  with who acknowledged. **Closed**: acknowledged and closed, newest first, folded in a shadcn Collapsible. A closed
+  and acknowledged alarm leaves after 15 minutes of picture clock (`visibleAlarms`, the same rule as `GET
+  /api/alarms`), applied as the clock advances because no event announces it.
+- `useAcknowledge(alarm)` wraps `useAcknowledgeAlarm` with the operator and the success toast; the card and the
+  rows share it.
+- **Numbers** (`useAlarmLabels`): an alarm gets a number the first time this browser sees it, in `opened_at_ms`
+  order, never reused or changed, also across a refetch on reconnect. It uses React's "adjust state while
+  rendering" pattern: `assignLabels(labels, alarms)` runs during render and, only when it returns a new map,
+  `setLabels(next)`; React re-renders at once, before the browser paints, and no effect runs a frame late.
+  `assignLabels` returns the same map when nothing is new, so this settles in one pass.
+- **Highlight**: hovering or focusing a row or the card sets `{ kind: "alarm", id }`; its pin gets a ring and its
+  label, and every other object and pin dims. Hovering a pin highlights its row. A sensors-popover row sets
+  `{ kind: "sensor", id }`.
 - A zone the site no longer has (the file changed since the alarm was stored) shows the alarm's `zone_id`.
-- A closed alarm shows its reason and closed time and keeps its ack button. A closed and acknowledged alarm is
-  filtered out once `live.at_ms − closed_at_ms` exceeds 15 minutes. The filter runs in the list as the clock
-  advances, because no event announces it. `GET /api/alarms` applies the same rule.
 - While loading, return a skeleton, never `null`.
 - Fetch where the data's owner is and pass props down. Two siblings calling the same hook means two owners of
   one piece of state.
 
 ## Operator (`lib/operator.ts`)
 
-No login: the screen opens as a fixed demo user, and the header shows "Signed in as <name>".
+No login: the screen opens as a fixed demo user; the top bar ends with its initials and name ("Signed in as
+<name>" on hover).
 
 ```ts
 export const OPERATOR = "Alex Rivera"
 ```
 
-- `alarm-row.tsx` sends it in the ack body; the header shows it. Nothing else reads it.
+- `use-acknowledge.ts` sends it in the ack body; the top bar shows it. Nothing else reads it.
 - The backend trusts the name as sent. This stands in for authentication, which a real site needs (see
   "What I did not verify" in `DECISIONS.md`): there the operator would come from the session, not the body.
 
@@ -627,14 +649,29 @@ react-leaflet on Leaflet.
   re-renders `SiteMap` never re-renders or rebuilds them. Leaflet draws polygon holes from
   the GeoJSON inner ring natively.
 - **Objects are keyed by `id`.** A position change then moves the existing marker (`setLatLng`) instead of
-  remounting it, and one constant style object per class means it is never restyled. `CircleMarker` keeps the
-  cost low with dozens of objects. Checked in the browser: the same SVG nodes survive the updates and move.
-- All colours and styles come from `lib/map-style.ts` (by class, alarmed or not, zone vs buffer), so the map and
-  the alarm list agree. They are Leaflet path options, not Tailwind classes.
-- **Two alarm looks**, from `alarmedObjects` (the alarm list): an object with an open, unacknowledged alarm is
-  solid red; with only acknowledged open alarms, a red outline. Both are larger (`alarmedRadius`). A closed alarm
-  highlights nothing. Like the class styles, they are two constant objects.
-- Clicking an alarm in the list pans to its position; that's the only map ↔ list coupling. Not built yet.
+  remounting it. An object with no alarm is a `Marker` with a constant `DivIcon` per class (`objectIcon`), so a
+  1 Hz update never touches its element.
+- **Styled by CSS, not path colours.** `lib/map-style.ts` holds class names, widths, dashes and icons; the colours
+  are rules in `globals.css` ("Map") that read the theme tokens, so a theme switch restyles the map with no Leaflet
+  call. A CSS property beats the `stroke`/`fill` attributes Leaflet writes on a path. Those rules are unlayered:
+  `leaflet.css` is unlayered, and unlayered CSS beats any `@layer`. They are scoped by `.site-map` (the wrapper
+  `SiteMap` renders), which also out-ranks Leaflet's own selectors.
+- **Leaflet reads `className` only when it creates a path.** react-leaflet creates a `CircleMarker` with
+  `pathOptions` nested, adds it to the map, and only then applies `pathOptions` with `setStyle`, too late for the
+  class. So sensors pass their style as the marker's own props, and the key holds the look
+  (`${id}:${state}:${highlighted}`): a new look is a new marker, which also drops a recovered sensor's dash.
+- **Neutral unless alarmed.** Zones and buffers grey, objects grey by shape (drone diamond, person disc, vehicle
+  square, bird small dot, unknown dashed ring); shapes are drawn by `::before`, because Leaflet positions a marker
+  with an inline `transform`. Sensors grey; booting amber, silent amber and dashed. A decorative 50 px grid on the
+  map ground (fixed, not metric: the scale bar gives distance).
+- **Alarm pins** (`AlarmPin`): an alarmed object is a numbered disc, solid red until acknowledged, then a red
+  outline, above the others (`zIndexOffset`). `alarmPinIcon` caches its icons, so react-leaflet calls `setIcon`
+  only when the look changes. The Next up pin and the highlighted one keep their label above them ("person 10 s");
+  the others show it on hover. Leaflet fixes a tooltip's `permanent` when it creates it, so the two kinds are two
+  `Tooltip`s with different keys. A closed alarm marks nothing.
+- **Show on map** (`MapFocus`, inside the `MapContainer`): flies to the object in the picture on screen, or to the
+  alarm's own `lat`/`lon` when the object is not there (lost, or not yet there at `T`), zooming in to 18 unless
+  already closer. Each request carries a new `seq`, so the same place can be asked for twice.
 
 ## Time (`lib/time.ts`)
 
@@ -652,7 +689,7 @@ react-leaflet on Leaflet.
   ```
 
 - Never order or subtract formatted times. Sorting, durations and the slider all work on epoch ms.
-- The ack time in the alarm list is `ack.acked_at_ms`, formatted like every other time. `ack.acked_at` is the
+- The ack time in the alarm queue is `ack.acked_at_ms`, formatted like every other time. `ack.acked_at` is the
   wall-clock audit record and is not shown.
 - Example to keep in a test: the fuel-store alarm opens at `02:59:15 GMT+2` and closes at `02:00:48 GMT+1`. Its
   duration is 93 s.
@@ -665,7 +702,7 @@ react-leaflet on Leaflet.
   similar, add the shadcn component (`npx shadcn@latest add <name>`) and build on it. Hand-write a primitive only
   when shadcn has none, and put it in `components/ui/` under the same rules. Don't add a second component library.
 - shadcn primitives in their Base UI variant go in `components/ui/`, added with the shadcn CLI. Add only what is
-  used (button, badge, slider for the timeline, tooltip). Point `tailwind.css` in `components.json` at
+  used (button, badge, slider, popover, dropdown-menu, tooltip, collapsible, alert, skeleton, sonner). Point `tailwind.css` in `components.json` at
   `src/styles/globals.css`: the CLI defaults to `src/app/globals.css` and would write the theme there.
 - Base UI composes with the `render` prop, never `asChild`. That means `<TooltipTrigger render={<Button />}>`.
   Generic shadcn examples are written for Radix and are wrong here.
@@ -682,8 +719,8 @@ export const metadata = { title: "Site picture" }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>
+    <html lang="en" className="h-full" suppressHydrationWarning>   {/* next-themes sets the class first */}
+      <body className="h-full font-sans antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>
@@ -697,13 +734,31 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <QueryProvider>
-      {children}
-      <Toaster />
-    </QueryProvider>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <QueryProvider>
+        {children}
+        <Toaster />
+      </QueryProvider>
+    </ThemeProvider>
   )
 }
 ```
+
+### Theme and tokens
+
+- **Auto / Dark / Light**, chosen in the top bar's theme menu (shadcn DropdownMenu with a radio group).
+  `next-themes` stores the choice in `localStorage` and sets `dark` (or nothing) on `<html>`; Auto follows the
+  system. Before it has mounted the theme is unknown, and the menu shows Auto.
+- **Design tokens** are CSS variables in `globals.css`: light in `:root`, dark in `.dark`, the same 16 names in
+  both (`bg`, `surface`, `raised`, `line`, `fg`, `fg-muted`, `map`, `map-grid`, `zone`, `object`, `alarm`,
+  `alarm-text`, `on-alarm`, `ok`, `caution`, `review`). `@theme inline` turns each into a Tailwind colour
+  (`bg-surface`, `text-fg-muted`, `border-alarm/55`); tints use opacity modifiers, not extra tokens. shadcn's own
+  variables (`--background`, `--muted-foreground`, …) are defined from the tokens, so the primitives follow.
+  Secondary text is `fg-muted`, not `muted`: shadcn's `muted` is a surface colour. `tokens.test.ts` checks both
+  themes define the same names.
+- **Colour only for meaning**: red (`alarm`) an alarm to act on, amber (`caution`) degraded (connection, sensors),
+  blue (`review`) looking at the past, green (`ok`) live. Everything else is `fg`, `fg-muted`, `line`, `zone`,
+  `object`.
 
 The App Router runs React Strict Mode by default, which mounts effects twice in development: `useEventStream`
 must close its `EventSource` in cleanup, or there are two streams.
@@ -716,28 +771,34 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 `@babel/plugin-transform-runtime` is pinned to v7 in devDependencies: otherwise npm resolves an optional peer of
 `@vitejs/plugin-react` to v8, which needs Babel 8 and conflicts with the shadcn package's Babel 7.
 
-- **Pure functions first**: `upsertAlarm`, `sortAlarms` (the three groups), `visibleAlarms` (the 15-minute edge,
-  no clock), `alarmedObjects` (live: unacknowledged wins, closed ignored; at `T`: the first alarm, opened 131 s and
+- **Pure functions first**: `upsertAlarm`, `queueGroups` (Next up, Waiting, In hand, Closed newest first),
+  `assignLabels` (opened order, the same map on a refetch, never a reused number), `alarmSpans` (clipping, lane
+  reuse, the fourth span in the third lane), `visibleAlarms` (the 15-minute edge, no clock), `alarmedObjects`
+  (live: unacknowledged wins, then the oldest, closed ignored; at `T`: the first alarm, opened 131 s and
   closed 153 s, marked from 131 s through 152 s, acknowledged from the ack's picture time), `timelineRange` (a full
   window, after a restart, after a gap, a single save, no clock, a clock behind the saves), `roundToSecond`,
   `applyEvent` for `tracks` and `alarm` (on a
   real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
-  duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), `sensorFaults` (none when all are ok; oldest first, then by id; the picture's array
-  untouched), `applyEvent` keeping the `sensors` array while no state changes (so the markers do not re-render).
+  duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), `sensorRows` (problems first, oldest first, then by
+  id, then the ok ones; the picture's array untouched), `tokens.test.ts` (the same tokens in both themes, no URL), `applyEvent` keeping the `sensors` array while no state changes (so the markers do not re-render).
 - **Hooks on a real `QueryClient`**, with `fetch` stubbed: `useSnapshot` (nothing read while live, the previous
   frame kept while the next loads).
 - **Components that branch**: the timeline bar (one debounced, rounded `T`; release sends at once; the right end
   returns to live, also after it moved on; the thumb in live, in review and behind the left end; labels across the
-  offset change; disabled with no range), the review bar (one case per line of text), the alarm list (loading, empty, open with its duration to the picture clock, closed
-  with its reason, acknowledged without a button, the ack sent as the signed-in operator, the 15-minute filter, an
-  unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the signed-in
-  operator; review and back to live, the alarm list unchanged in review, the marking as of the picture on screen, the
-  banner in review; the sensor block shown, cleared on `ok`, replaced by the connection banner, live in review while
-  the markers follow `T`), `useConnectionProblem` (live, reconnecting, stale), the sensor block (a silent and a
-  booting row, the order, the heading in review, no clock), sensor markers (the three looks and labels). Mock only the hook that needs a server, keeping the
+  offset change; disabled with no range; alarm spans in their lanes; the Live button), the review bar (one case per
+  line of text), the Next up card (its times, ack as the signed-in operator, Show on map, highlight, a closed alarm's
+  reason instead of a running duration), the alarm queue (loading, empty, the four groups, numbers, the highlighted
+  row, an unknown zone), the sensors pill (count, amber, the popover's order and times, highlight, no picture, last
+  known), the theme menu, the top bar's order, the mode chip, object markers (shapes, numbered pins, the Next up and
+  highlighted labels, pin → row), `MapFocus` (one flight per request), the screen (the hooks' `enabled`, the
+  signed-in operator; review and back to live, the queue unchanged in review, the marking as of the picture on
+  screen, the banner in review, the blue frame, the amber hatch; the sensors pill live in review while the markers
+  follow `T`; Next up, row → pin, Show on map with and without the object), `useConnectionProblem` (live,
+  reconnecting, stale), sensor markers (the three looks, the highlight, a new marker per look). Mock only the hook that needs a server, keeping the
   module's pure functions real (`vi.mock("@/lib/api/alarms", async (original) => ({ ...(await original()),
   useAcknowledgeAlarm: vi.fn() }))`), not `fetch`, and assert on what the operator sees. The map itself is not rendered in jsdom (Leaflet needs real layout): screen
-  tests mock `components/map/site-map` and check it gets the site.
+  tests mock `components/map/site-map` and check what it gets (site, objects, highlight, focus). The map's CSS is
+  checked by hand in a browser, both themes. Base UI's popover, menu and collapsible do open in jsdom on a click.
 - **The Base UI slider is not driven in jsdom.** Its thumb stays `visibility: hidden` until it can measure the
   layout, so no element has the role `slider`. The timeline bar's test mocks `components/ui/slider` and calls
   `onValueChange` and `onValueCommitted` itself; the screen test mocks `components/timeline/timeline-bar` with a

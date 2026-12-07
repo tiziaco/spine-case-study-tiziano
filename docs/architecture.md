@@ -107,17 +107,29 @@ SSE events:
 Next.js (App Router, static export) with React + TypeScript, Leaflet for the map, TanStack Query for server state.
 The build produces plain files; the screen itself runs only in the browser.
 
-- **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live objects; alarmed objects highlighted. Vector
-  layers only, no tile basemap: the site is offline.
-- **Sensor block:** at the top of the alarm panel, one row per sensor that is booting or silent: id, state, since
-  when as site time and duration. No acknowledgement: the row goes when the sensor is `ok`. Always the live state;
-  the connection banner replaces it while the banner shows.
-- **Alarm list:** unacknowledged first, then oldest first, open and closed mixed; what, zone, since when, where,
-  which sensors saw it; ack button. A closed alarm shows its reason and time and can still be acknowledged. Once
-  closed and acknowledged it sinks below the others and leaves 15 minutes of picture clock after it closed.
-  Stays live in review mode, so looking at the past never hides a new alarm.
-- **Timeline:** slider from `max(oldest_at_ms, live at_ms − 15 min)` to the live `at_ms`. *Live* mode follows
-  SSE; dragging switches to *review* mode and renders `GET /api/snapshot?at=T`. One click returns to live.
+- **Top bar:** "can I trust what I see?" in three pills: mode (LIVE and the live clock, or REVIEW and `T`),
+  connection (*Feed connected*, amber when unreachable), sensors (*Sensors N of M ok*, amber while one is booting
+  or silent). Then the theme menu (Auto / Dark / Light) and the signed-in operator.
+- **Sensors popover:** the sensors pill opens a list of every sensor, problems first (oldest first) with state,
+  since when and how long, then the ok ones. Hovering a row marks the sensor on the map. No acknowledgement: a
+  sensor goes back to ok by itself. Always the live state; grey and "last known" while the connection banner shows.
+- **Alarm queue** (left column): *Next up* is the oldest unacknowledged alarm, open or closed, as a large card with
+  Acknowledge and Show on map; *Waiting* the other unacknowledged ones; *In hand* acknowledged and open; *Closed*
+  acknowledged and closed, folded, leaving 15 minutes of picture clock after it closed. A closed alarm shows its
+  reason and time and can still be acknowledged. Each alarm has a number for this browser session (in opened
+  order, never reused), shown on its row, its map pin and its timeline span. Stays live in review mode, so looking
+  at the past never hides a new alarm.
+- **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live
+  objects, neutral grey by shape; an alarmed object is a numbered red pin. Hovering a row highlights its pin and
+  dims the rest; hovering a pin highlights its row; Show on map flies to the object. Vector layers only, no tile
+  basemap: the site is offline.
+- **Timeline:** slider from `max(oldest_at_ms, live at_ms − 15 min)` to the live `at_ms`, with each alarm drawn
+  above it as a numbered span (open red, closed grey, at most three lanes). *Live* mode follows SSE; dragging
+  switches to *review* mode (blue: the mode pill, a frame round the map, the review bar) and renders
+  `GET /api/snapshot?at=T`. One click (*Live*, or *Back to live*) returns to live.
+- **Themes:** dark, light or the system's, from one set of design tokens. Colour only for meaning: red an alarm to
+  act on, amber degraded (connection, sensors; the map is hatched while the connection banner shows), blue the
+  past, green live.
 - **Times:** stored and sent as UTC epoch ms, shown in the site's zone with the offset (`02:59:15 GMT+2`),
   whatever the browser's zone or language.
 
@@ -125,16 +137,16 @@ The build produces plain files; the screen itself runs only in the browser.
 queries, the ack is a mutation, and SSE events are written into the same cache (`setQueryData`), so components
 read live and fetched data the same way. It also gives us the reconnect re-snapshot (invalidate the query) and
 smooth timeline scrubbing (snapshots cached per `T`, previous frame kept while the next loads) without custom code.
-UI state (live/review mode, scrubber position, selection) stays in React state.
+UI state (live/review mode, scrubber position, the highlighted alarm or sensor, the map focus) stays in React state.
 
 ### Connection flow
 
 Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`. Every reconnect
 repeats the read, so a dropped connection never leaves a stale map. A read that fails retries until it
 loads (5xx or network; backoff up to 30 s), because nothing else would read it again while the stream stays up. A backend that loses the *sensor* feed keeps
-the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner. A sensor that stops sending is a separate case: a
-block at the top of the alarm panel names the sensor, its state (silent or booting) and since when, and needs no
-acknowledgement. If every trusted sensor stops, the picture clock stops and the stale banner covers it.
+the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner. A sensor that stops sending is a separate case: the
+sensors pill turns amber, and its popover names the sensor, its state (silent or booting) and since when; it needs
+no acknowledgement. If every trusted sensor stops, the picture clock stops and the stale banner covers it.
 
 **Known gap.** An event that arrives while the read is in flight is applied, then overwritten by the older
 response. `tracks` corrects itself within a second. A one-off alarm event (closed, acknowledged) stays stale

@@ -215,6 +215,41 @@ it("disables Replay for an alarm that opened before the timeline's left end", ()
   expect(onReplay).not.toHaveBeenCalled()
 })
 
+it("replays an alarm from a click on its card or row, outside its buttons", () => {
+  const onReplay = vi.fn()
+  show(all, { onReplay })
+  fireEvent.click(screen.getByText("Fuel store")) // u1's zone, on the card
+  expect(onReplay).toHaveBeenLastCalledWith(u1)
+  fireEvent.click(within(section(messages.alarms.waiting(1))).getByText("Restricted core")) // u2's row
+  expect(onReplay).toHaveBeenLastCalledWith(u2)
+  expect(screen.getByRole("article")).toHaveClass("cursor-pointer")
+  expect(within(section(messages.alarms.waiting(1))).getByRole("listitem")).toHaveClass("cursor-pointer")
+})
+
+it("leaves a click on a button inside the card or row to that button alone", () => {
+  const onReplay = vi.fn()
+  const onShowOnMap = vi.fn()
+  show(all, { onReplay, onShowOnMap })
+  const card = within(screen.getByRole("article"))
+  fireEvent.click(card.getByRole("button", { name: messages.alarms.acknowledge }))
+  fireEvent.click(card.getByRole("button", { name: messages.alarms.showOnMap }))
+  fireEvent.click(within(section(messages.alarms.waiting(1))).getByRole("button", { name: messages.alarms.ack }))
+  expect(onShowOnMap).toHaveBeenCalledTimes(1)
+  expect(onReplay).not.toHaveBeenCalled()
+  fireEvent.click(replayButton(4)) // once, from the button, not again from the card
+  expect(onReplay).toHaveBeenCalledTimes(1)
+})
+
+it("does nothing on a click on the card or row of an alarm that cannot be replayed", () => {
+  const onReplay = vi.fn()
+  show(all, { range: { fromMs: T0 + 3_000, toMs: at }, onReplay }) // c1 and c2 opened before it
+  openClosed()
+  const row = screen.getByText("Yard").closest("li")! // c1's
+  fireEvent.click(row)
+  expect(onReplay).not.toHaveBeenCalled()
+  expect(row).not.toHaveClass("cursor-pointer")
+})
+
 it("rings the replayed alarm's row while nothing is hovered", () => {
   show(all, { highlightedAlarmId: "u2", replayingAlarmId: "u2" }) // the screen passes the focused alarm
   expect(within(section(messages.alarms.waiting(1))).getByRole("listitem")).toHaveAttribute("data-highlighted", "true")

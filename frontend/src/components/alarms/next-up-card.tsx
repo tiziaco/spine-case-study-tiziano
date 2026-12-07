@@ -9,7 +9,7 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge } from "./alarm-badge"
-import { ReplayButton } from "./replay-button"
+import { ReplayButton, replayOnClick } from "./replay-button"
 import { SeenByChips } from "./seen-by-chips"
 import { useAcknowledge } from "./use-acknowledge"
 
@@ -28,8 +28,10 @@ type NextUpCardProps = {
   detecting: readonly string[] | null // who sees it now (live); null in review
 }
 
-// The one alarm to act on now, large. The queue keys it by alarm, so a new alarm is a new card. The card itself is not clickable: an Acknowledge button inside a clickable
-// card invites misclicks. A closed alarm's duration stops at its close, and its close reason replaces "unacknowledged".
+// The one alarm to act on now, large. The queue keys it by alarm, so a new alarm is a new card. A click on the card
+// outside its buttons replays it (replayOnClick): a click near Acknowledge that misses it enters review, which Back
+// to live undoes, and never acknowledges. A closed alarm's duration stops at its close, and its close reason
+// replaces "unacknowledged".
 // The second click of a double-click on Acknowledge is ignored (useAcknowledge): the next alarm takes this place.
 export function NextUpCard({
   alarm,
@@ -55,8 +57,10 @@ export function NextUpCard({
       className={cn(
         "space-y-3 rounded-[10px] border border-alarm/55 bg-alarm/10 p-4.5",
         highlighted && "ring-2 ring-alarm/60",
+        replayStartMs !== null && "cursor-pointer",
       )}
       {...highlightHandlers}
+      onClick={replayOnClick(replayStartMs, () => onReplay(alarm))}
     >
       <div className="flex items-start gap-3">
         <AlarmBadge label={label} tone="unacknowledged" size="lg" />

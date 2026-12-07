@@ -119,7 +119,7 @@ The build produces plain files; the screen itself runs only in the browser.
   acknowledged and closed, folded, leaving 15 minutes of picture clock after it closed. A closed alarm shows its
   reason and time and can still be acknowledged. Each alarm has a number for this browser session (in opened
   order, never reused), shown on its row, its map pin and its timeline span. Stays live in review mode, so looking
-  at the past never hides a new alarm. *Replay* (card and every row) puts the map in review 3 s before the alarm
+  at the past never hides a new alarm. *Replay* (card and every row, or a click on the card or row itself) puts the map in review 3 s before the alarm
   opened and keeps that alarm selected while scrubbing; disabled for an alarm older than the saved pictures.
 - **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live
   objects, neutral grey by shape; an alarmed object is a numbered red pin. Hovering a row highlights its pin and

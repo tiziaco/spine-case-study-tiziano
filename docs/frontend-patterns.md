@@ -622,8 +622,12 @@ Alarms are a work queue (`components/alarms/`):
 
 - **Next up** (`NextUpCard`): the oldest unacknowledged alarm, open or closed, large: number badge, zone, class and
   entered time, duration to the live picture clock, the seen-by chips, then a 44 px *Acknowledge*, a 44 px *Replay*
-  and a 44 px *Show on map* icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
-  misclicks. A closed Next up shows its close reason and time, and its duration stops at the close. No shortcut.
+  and a 44 px *Show on map* icon button (shadcn Tooltip). A click on the card, or on a queue row, outside its buttons
+  is its *Replay* (`replayOnClick`, a pointer cursor only when the alarm can be replayed): the hover ring reads as
+  "click me". A click on a button inside goes to that button alone, so a click that misses *Acknowledge* enters
+  review and never acknowledges. Mouse only: the keyboard has the Replay button, and the card stays an `article`
+  because it holds buttons. A closed Next up shows its close reason and time, and its duration stops at the close.
+  No shortcut.
   The queue keys the card by alarm. `useAcknowledge` ignores a click with `detail > 1` (the click count; 0 from the
   keyboard), so the second click of a double-click cannot acknowledge the alarm that slid into place, unseen: the next
   card, or the next row under *Ack*. A single click is never dropped.

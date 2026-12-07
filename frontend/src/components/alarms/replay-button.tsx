@@ -1,4 +1,5 @@
 import { History } from "lucide-react"
+import type { MouseEvent } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -21,6 +22,16 @@ const PRESSED = "border-fg-muted bg-line text-fg hover:bg-line hover:text-fg dar
 // transparent, and the same on hover. The aria-disabled selector outranks the variant's hover and dark classes.
 const INERT =
   "aria-disabled:opacity-50 aria-disabled:bg-transparent aria-disabled:hover:bg-transparent dark:aria-disabled:bg-transparent dark:aria-disabled:hover:bg-transparent"
+
+// A click on an alarm's card or row is its Replay button: the hover ring says "click me", so a click does something.
+// A click on a button inside (Acknowledge, Ack, Show on map, Replay itself) is left to that button alone. A mouse
+// shortcut only: the keyboard has the Replay button. Undefined when the alarm cannot be replayed.
+export function replayOnClick(startMs: number | null, onReplay: () => void) {
+  if (startMs === null) return undefined
+  return (event: MouseEvent) => {
+    if (!(event.target instanceof Element && event.target.closest("button"))) onReplay()
+  }
+}
 
 // Review from 3 s before the alarm opened. With no saved picture to start from it is disabled, but stays focusable
 // and hoverable (Base UI's focusableWhenDisabled: aria-disabled, not the disabled attribute, so hover still reaches

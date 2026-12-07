@@ -6,7 +6,7 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge, badgeTone } from "./alarm-badge"
-import { ReplayButton } from "./replay-button"
+import { ReplayButton, replayOnClick } from "./replay-button"
 import { useAcknowledge } from "./use-acknowledge"
 
 type QueueRowProps = {
@@ -24,7 +24,8 @@ type QueueRowProps = {
 }
 
 // One alarm in the queue below the Next up card. Ack while unacknowledged; then who acknowledged it; once closed,
-// why and when. Replay before Ack, small and muted so it does not compete with it. The row itself is not clickable.
+// why and when. Replay before Ack, small and muted so it does not compete with it. A click on the row outside its
+// buttons replays it, like the Next up card (replayOnClick).
 export function QueueRow({
   alarm,
   label,
@@ -47,8 +48,13 @@ export function QueueRow({
       data-alarm={alarm.id}
       data-group={group}
       data-highlighted={highlighted}
-      className={cn("space-y-0.5 rounded-lg bg-raised px-3 py-2 text-sm", highlighted && "ring-1 ring-alarm/60")}
+      className={cn(
+        "space-y-0.5 rounded-lg bg-raised px-3 py-2 text-sm",
+        highlighted && "ring-1 ring-alarm/60",
+        replayStartMs !== null && "cursor-pointer",
+      )}
       {...highlightHandlers}
+      onClick={replayOnClick(replayStartMs, () => onReplay(alarm))}
     >
       <div className="flex items-center gap-2.5">
         <AlarmBadge label={label} tone={badgeTone(alarm)} size="sm" />

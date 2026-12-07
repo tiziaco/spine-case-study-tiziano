@@ -32,7 +32,7 @@ def at(second: int) -> int:
 
 
 def thing(position=IN_YARD, *, id="test-1", cls="person", sensors=("tower-n",), fresh=True) -> LiveObject:
-    return LiveObject(id, cls, *position, sensors, T0, fresh)  # pyright: ignore[reportArgumentType]
+    return LiveObject(id, cls, *position, sensors, T0, sensors if fresh else ())  # pyright: ignore[reportArgumentType]
 
 
 def check(r: AlarmRules, seconds: range, *objects: LiveObject) -> list[AlarmChange]:

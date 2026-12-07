@@ -89,6 +89,12 @@ Each entry: what the brief left open, what I chose, why, and the alternative I r
 
 **Rejected.** *Rebuilding the picture from every detection stamped up to T.* It needs the raw detections kept, and correlation and fusion run again on each request. It trusts every sensor's timestamp, and `rf-2`'s are 3 s ahead, which puts a drone 54 m off. *Showing alarms as they were on screen at T*, from 2 s after the opened time until 5 s after the object left. An audit would want this, and it needs the raise time stored. *The alarm list as of T.* A new alarm would be hidden while the operator looks at the past.
 
+### What "detecting now" means
+
+**Chosen.** A sensor is detecting an object while one of its tracks on it was updated in the last 3 s, the window that fuses the position. Every picture object carries these as `fresh_sensors`.
+
+**Rejected.** *The 10 s track life.* It would keep a sensor "detecting" up to ~10 s after its last report and blur a second-by-second replay.
+
 ### What the operator sees when a sensor goes silent
 
 **Left open.** The brief says nothing about sensor health. The feed has a heartbeat every 2 s per sensor and three silences: `rf-2` for 6 s at 449 s (it then reports `booting`), `tower-s` for 8 s at 900 s, and `tower-e` for 45 s at 1110 s.

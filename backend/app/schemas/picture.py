@@ -11,6 +11,7 @@ class PictureObjectOut(BaseModel):
     lat: float
     lon: float
     sensors: list[str]  # contributing sensors
+    fresh_sensors: list[str]  # sensors with a track on it updated in the last 3 s (fusion_fresh_s)
     last_seen_ms: int  # picture-clock time of its latest detection, epoch ms; never after at_ms
 
 

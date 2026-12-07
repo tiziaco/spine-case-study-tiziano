@@ -34,6 +34,7 @@ async def test_snapshot_returns_the_live_picture(client: httpx.AsyncClient) -> N
                 "lat": 48.3101,
                 "lon": 11.9181,
                 "sensors": ["tower-s"],
+                "fresh_sensors": ["tower-s"],
                 "last_seen_ms": T0,
             }
         ],

@@ -63,6 +63,28 @@ def add(c: Correlator, tracks: list[Track], t: Track, now_ms: int = T0) -> str:
     return t.object_id
 
 
+# Fresh sensors
+
+
+def test_fresh_sensors_are_the_sensors_updated_in_the_last_3_s() -> None:
+    c, tracks = correlator(), []
+    add(c, tracks, track("tower-n", P, seen_ms=T0))
+    add(c, tracks, track("tower-e", P, seen_ms=T0 + 2000), now_ms=T0 + 2000)
+    [at_3_s] = c.objects(tracks, T0 + 3000)
+    [at_4_s] = c.objects(tracks, T0 + 4000)
+    [at_6_s] = c.objects(tracks, T0 + 6000)
+    assert at_3_s.fresh_sensors == ("tower-e", "tower-n")  # 3 s exactly still counts
+    assert (at_4_s.fresh_sensors, at_4_s.sensors) == (("tower-e",), ("tower-e", "tower-n"))
+    assert (at_6_s.fresh_sensors, at_6_s.fresh) == ((), False)
+
+
+def test_a_track_stamped_ahead_of_the_clock_is_fresh() -> None:  # rf-2 runs ahead
+    c, tracks = correlator(), []
+    add(c, tracks, track("rf-2", P, seen_ms=T0 + 3000))
+    [obj] = c.objects(tracks, T0)
+    assert obj.fresh_sensors == ("rf-2",) and obj.fresh
+
+
 # Fusion
 
 

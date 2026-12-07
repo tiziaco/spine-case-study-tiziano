@@ -12,6 +12,7 @@ export type PictureObject = {
   lat: number
   lon: number
   sensors: string[] // contributing sensors
+  fresh_sensors: string[] // sensors with a track on it updated in the last 3 s (fusion_fresh_s)
   last_seen_ms: number // picture-clock time of its latest detection; never after at_ms
 }
 

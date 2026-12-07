@@ -12,6 +12,7 @@ const drone: PictureObject = {
   lat: 48.31,
   lon: 11.91,
   sensors: ["rf-1"],
+  fresh_sensors: ["rf-1"],
   last_seen_ms: 1000,
 }
 

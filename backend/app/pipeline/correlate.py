@@ -38,7 +38,12 @@ class LiveObject:
     lon: float
     sensors: tuple[str, ...]  # every sensor with a live track on it, sorted
     last_seen_ms: EpochMs  # picture-clock time of its latest detection
-    fresh: bool  # the position was fused this step (a track updated in the last 3 s), not held
+    fresh_sensors: tuple[str, ...]  # the sensors with a track on it updated in the last 3 s, sorted
+
+    @property
+    def fresh(self) -> bool:
+        """The position was fused this step (a track updated in the last 3 s), not held."""
+        return bool(self.fresh_sensors)
 
 
 @dataclass(slots=True)
@@ -97,8 +102,10 @@ class Correlator:
             known.position = self._position(members, known, at_ms)
             sensors = tuple(sorted({t.sensor for t in members}))
             last_seen_ms = max(t.seen_ms for t in members)
-            fresh = at_ms - last_seen_ms <= self._fresh_ms
-            result.append(LiveObject(object_id, known.object_class, *known.position, sensors, last_seen_ms, fresh))
+            fresh_sensors = tuple(sorted({t.sensor for t in members if at_ms - t.seen_ms <= self._fresh_ms}))
+            result.append(
+                LiveObject(object_id, known.object_class, *known.position, sensors, last_seen_ms, fresh_sensors)
+            )
         return tuple(result)
 
     def clear(self) -> None:

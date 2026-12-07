@@ -75,7 +75,7 @@ const picture = (at_ms: number | null, objects: PictureObject[]): Picture => ({
 })
 const T0 = 1_792_889_400_000
 const s = (seconds: number) => T0 + seconds * 1000
-const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], last_seen_ms: 0 }
+const drone: PictureObject = { id: "a3f9c2e1-1", object_class: "drone", lat: 0, lon: 0, sensors: ["rf-1"], fresh_sensors: ["rf-1"], last_seen_ms: 0 }
 const other: PictureObject = { ...drone, id: "a3f9c2e1-2" }
 const frame = (at_ms: number | null, objects: PictureObject[]): Picture => ({ at_ms, oldest_at_ms: T0, objects, sensors: [] })
 const openAlarm: Alarm = {

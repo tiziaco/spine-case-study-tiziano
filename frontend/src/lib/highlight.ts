@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react"
 // pin) or a sensor (its popover row). The screen owns it; null when nothing is.
 export type Highlight = { kind: "alarm" | "sensor"; id: string } | null
 
+// Review state: the replayed time, and the alarm it came from (null when review was entered by dragging).
+export type Review = { atMs: number; alarmId: string | null }
+
 export type HighlightHandlers = {
   onMouseEnter: () => void
   onMouseLeave: () => void
@@ -38,4 +41,10 @@ export function useHighlightWhileActive(id: string, onHighlight: (id: string | n
     }),
     [],
   )
+}
+
+// Hover wins over the replayed alarm; a sensor highlight leaves the alarm slot empty, so the replay still shows.
+export function focusedAlarmId(highlight: Highlight, review: Review | null): string | null {
+  if (highlight?.kind === "alarm") return highlight.id
+  return review?.alarmId ?? null
 }

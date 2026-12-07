@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query"
 
 import { HISTORY_WINDOW_MS } from "@/lib/time"
 
+import type { Alarm } from "./alarms"
 import { apiFetch, retryLive } from "./fetcher"
 import type { ObjectClass } from "./site"
 
@@ -79,4 +80,10 @@ export function timelineRange(live: Picture | undefined): TimelineRange | null {
   if (!live || live.at_ms === null || live.oldest_at_ms === null) return null
   const fromMs = Math.max(live.oldest_at_ms, live.at_ms - HISTORY_WINDOW_MS)
   return fromMs < live.at_ms ? { fromMs, toMs: live.at_ms } : null
+}
+
+// The alarm's object in this picture, the one the map focuses; null when either is absent.
+export function objectOf(alarm: Alarm | null | undefined, picture: Picture | undefined): PictureObject | null {
+  if (!alarm || !picture) return null
+  return picture.objects.find((o) => o.id === alarm.object_id) ?? null
 }

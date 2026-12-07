@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
-import { HISTORY_WINDOW_MS } from "@/lib/time"
+import { HISTORY_WINDOW_MS, roundToSecond } from "@/lib/time"
 
 import { apiFetch, retryLive } from "./fetcher"
 import type { TimelineRange } from "./picture"
@@ -178,4 +178,13 @@ export function alarmSpans(alarms: Alarm[], range: TimelineRange, labels: AlarmL
     ends[span.lane] = Math.max(ends[span.lane], span.endMs)
   }
   return spans
+}
+
+// Opened - 3 s shows the approach: the alarm appears ~2 s after the object enters the zone.
+export const REPLAY_LEAD_MS = 3000
+
+// Null before the left end (no saved picture to start from); else 3 s before the open, clamped and rounded to a save.
+export function replayStart(alarm: Alarm, range: TimelineRange | null): number | null {
+  if (!range || alarm.opened_at_ms < range.fromMs) return null
+  return roundToSecond(Math.max(alarm.opened_at_ms - REPLAY_LEAD_MS, range.fromMs))
 }

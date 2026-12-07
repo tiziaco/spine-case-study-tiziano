@@ -3,10 +3,28 @@ import { renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type Picture, type SensorHealth, sensorRows, timelineRange, useSnapshot } from "./picture"
+import type { Alarm } from "./alarms"
+import { objectOf, type Picture, type PictureObject, type SensorHealth, sensorRows, timelineRange, useSnapshot } from "./picture"
 
 const T0 = 1_792_889_400_000
 const MIN = 60_000
+const alarm = (overrides: Partial<Alarm>): Alarm => ({
+  id: "a",
+  zone_id: "restricted-core",
+  object_id: "o",
+  object_class: "drone",
+  opened_at_ms: T0,
+  last_seen_at_ms: T0,
+  closed_at_ms: null,
+  close_reason: null,
+  sensors: [],
+  lat: 0,
+  lon: 0,
+  ack: null,
+  ...overrides,
+})
+const obj = (id: string): PictureObject => ({ id, object_class: "drone", lat: 0, lon: 0, sensors: [], fresh_sensors: [], last_seen_ms: T0 })
+const picture = (objects: PictureObject[]): Picture => ({ at_ms: T0, oldest_at_ms: T0, objects, sensors: [] })
 const live = (at_ms: number | null, oldest_at_ms: number | null): Picture => ({ at_ms, oldest_at_ms, objects: [], sensors: [] })
 
 describe("timelineRange", () => {
@@ -90,5 +108,14 @@ describe("sensorRows", () => {
     expect(sensorRows(picture).map((s) => s.sensor)).toEqual(["rf-1", "tower-e", "tower-w", "rf-2", "tower-n"])
     expect(picture.sensors).toBe(sensors)
     expect(sensors[1].sensor).toBe("tower-w")
+  })
+})
+
+describe("objectOf", () => {
+  it("finds the alarm's object in the picture, or none", () => {
+    expect(objectOf(alarm({ object_id: "o1" }), picture([obj("o1"), obj("o2")]))?.id).toBe("o1")
+    expect(objectOf(alarm({ object_id: "gone" }), picture([obj("o1")]))).toBeNull()
+    expect(objectOf(null, picture([obj("o1")]))).toBeNull()
+    expect(objectOf(alarm({ object_id: "o1" }), undefined)).toBeNull()
   })
 })

@@ -7,6 +7,8 @@ import {
   alarmSpans,
   assignLabels,
   queueGroups,
+  REPLAY_LEAD_MS,
+  replayStart,
   upsertAlarm,
   visibleAlarms,
 } from "./alarms"
@@ -32,6 +34,7 @@ function alarm(overrides: Partial<Alarm>): Alarm {
 
 const ack: Ack = { operator: "Tiziano", acked_at: "2026-10-25T00:53:02Z", acked_at_ms: 5000 }
 const T0 = 1_792_889_400_000
+const alarmOpenedAt = (opened_at_ms: number) => alarm({ opened_at_ms })
 
 describe("upsertAlarm", () => {
   it("replaces an alarm it already has and appends a new one", () => {
@@ -205,5 +208,23 @@ describe("alarmSpans", () => {
   it("puts a span with no free lane in the third", () => {
     const four = ["a", "b", "c", "d"].map((id) => span(id, 10_000, 40_000))
     expect(alarmSpans(four, range, numbered("a", "b", "c", "d")).map((s) => s.lane)).toEqual([0, 1, 2, 2])
+  })
+})
+
+describe("replayStart", () => {
+  const range = { fromMs: T0, toMs: T0 + 900_000 }
+  it("replays from 3 s before the alarm opened", () => {
+    expect(REPLAY_LEAD_MS).toBe(3000)
+    expect(replayStart(alarmOpenedAt(T0 + 60_000), range)).toBe(T0 + 57_000)
+  })
+  it("starts at the left end when the 3 s lead falls before it", () => {
+    expect(replayStart(alarmOpenedAt(T0 + 1_000), range)).toBe(T0)
+  })
+  it("replays an alarm that opened exactly at the left end", () => {
+    expect(replayStart(alarmOpenedAt(T0), range)).toBe(T0)
+  })
+  it("cannot replay an alarm that opened before the left end, or with no range", () => {
+    expect(replayStart(alarmOpenedAt(T0 - 1_000), range)).toBeNull()
+    expect(replayStart(alarmOpenedAt(T0 + 60_000), null)).toBeNull()
   })
 })

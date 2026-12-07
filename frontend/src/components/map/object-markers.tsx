@@ -1,6 +1,6 @@
 import { Marker, Tooltip } from "react-leaflet"
 
-import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
+import type { Alarm, AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
 import type { HighlightReport } from "@/lib/highlight"
 import { focusedObjectIcon, objectIcon } from "@/lib/map-style"
@@ -18,11 +18,25 @@ type ObjectMarkersProps = {
   focusedLabel: number | null // the focused alarm's number
   atMs: number | null // the clock of the picture on screen
   onHighlight: HighlightReport
+  canSelect: (alarm: Alarm) => boolean // whether a click on its pin can select it
+  onSelect: (alarm: Alarm) => void // a pin is clicked
 }
 
 // Keyed by id: a new position moves the existing marker (setLatLng) instead of remounting it.
 // `alarmed` comes from the alarm list, so the map and the list are drawn from the same records.
-export function ObjectMarkers({ objects, alarmed, labels, nextAlarmId, highlightedAlarmId, focusedObjectId, focusedLabel, atMs, onHighlight }: ObjectMarkersProps) {
+export function ObjectMarkers({
+  objects,
+  alarmed,
+  labels,
+  nextAlarmId,
+  highlightedAlarmId,
+  focusedObjectId,
+  focusedLabel,
+  atMs,
+  onHighlight,
+  canSelect,
+  onSelect,
+}: ObjectMarkersProps) {
   return objects.map((object) => {
     const mark = alarmed.get(object.id)
     if (mark) {
@@ -38,6 +52,8 @@ export function ObjectMarkers({ objects, alarmed, labels, nextAlarmId, highlight
           showLabel={highlighted || mark.alarm.id === nextAlarmId}
           atMs={atMs}
           onHighlight={onHighlight}
+          selectable={canSelect(mark.alarm)}
+          onSelect={onSelect}
         />
       )
     }

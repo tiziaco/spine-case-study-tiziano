@@ -313,7 +313,7 @@
   outline: 2px solid color-mix(in oklab, var(--alarm) 50%, transparent);
   outline-offset: 10px;
 }
-/* While an alarm is highlighted, everything else steps back: the other objects and the other pins. */
+/* While an alarm is replayed, everything else steps back: the other objects and the other pins. */
 .site-map.has-highlight .alarm-pin:not(.alarm-pin--ring) {
   opacity: 0.35;
 }

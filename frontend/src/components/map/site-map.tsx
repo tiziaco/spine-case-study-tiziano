@@ -4,7 +4,7 @@ import { latLngBounds, type LatLngBounds } from "leaflet"
 import { useMemo } from "react"
 import { MapContainer, ScaleControl } from "react-leaflet"
 
-import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
+import type { Alarm, AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import type { HighlightReport } from "@/lib/highlight"
@@ -27,10 +27,12 @@ type SiteMapProps = {
   nextAlarmId: string | null // the Next up alarm: its pin keeps its label
   atMs: number | null // the clock of the picture on screen: the pins' durations
   sensorStates: SensorHealth[]
-  focusedAlarmId: string | null // the hovered alarm, else the replayed one
+  focusedAlarmId: string | null // the replayed alarm; null in live and in review by dragging
   focusedObject: PictureObject | null // the focused alarm's object, in the picture on screen
   highlightedSensorId: string | null // the sensor whose popover row is hovered
-  onHighlight: HighlightReport // an alarm pin is hovered
+  onHighlight: HighlightReport // an alarm pin is hovered: its row is highlighted, the map does not change
+  canSelect: (alarm: Alarm) => boolean // whether a click on its pin can select it
+  onSelect: (alarm: Alarm) => void // an alarm pin is clicked
   focus: MapFocusRequest | null // Show on map
 }
 
@@ -46,6 +48,8 @@ export function SiteMap({
   focusedObject,
   highlightedSensorId,
   onHighlight,
+  canSelect,
+  onSelect,
   focus,
 }: SiteMapProps) {
   const bounds = useMemo(() => siteBounds(site), [site])
@@ -81,6 +85,8 @@ export function SiteMap({
           focusedLabel={focusedAlarmId === null ? null : (labels.get(focusedAlarmId) ?? null)}
           atMs={atMs}
           onHighlight={onHighlight}
+          canSelect={canSelect}
+          onSelect={onSelect}
         />
         <MapFocus focus={focus} />
       </MapContainer>

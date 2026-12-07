@@ -33,7 +33,7 @@ import {
   useSnapshot,
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
-import { focusedAlarmId, type Highlight, type HighlightReport, nextHighlight, type Review } from "@/lib/highlight"
+import { type Highlight, type HighlightReport, highlightedAlarmId, nextHighlight, type Review } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 
 // One constant each, so an empty picture or list is not a new array every render.
@@ -76,8 +76,10 @@ export function OperatorScreen() {
     (kind: "alarm" | "sensor"): HighlightReport =>
     (id, active) =>
       setHighlight((prev) => nextHighlight(prev, { kind, id }, active))
-  // The alarm the map follows (hover wins over the replay), and its object in the picture on screen.
-  const focusedId = focusedAlarmId(highlight, review)
+  // The sidebar rings the hovered alarm, else the replayed one. The map follows only a click: the replayed alarm, and
+  // its object in the picture on screen. In live, and in review by dragging, it follows none.
+  const ringedId = highlightedAlarmId(highlight, review)
+  const focusedId = review?.alarmId ?? null
   const focusedObject = objectOf(alarms.data?.find((a) => a.id === focusedId), shown)
   // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.
   const labels = useAlarmLabels(alarms.data)
@@ -94,6 +96,13 @@ export function OperatorScreen() {
   const replay = (alarm: Alarm) => {
     const atMs = replayStart(alarm, range)
     if (atMs !== null) setReview({ atMs, alarmId: alarm.id })
+  }
+  // A click on a pin selects its alarm: in review at the same T (the pin is on the map at T), from live by replaying
+  // it. From live it cannot when its Replay cannot (opened before the timeline's left end).
+  const canSelect = (alarm: Alarm) => review !== null || replayStart(alarm, range) !== null
+  const select = (alarm: Alarm) => {
+    if (review === null) replay(alarm)
+    else setReview({ atMs: review.atMs, alarmId: alarm.id })
   }
   const timeZone = site.data?.timezone ?? null
 
@@ -120,7 +129,7 @@ export function OperatorScreen() {
             site={site.data}
             atMs={live.data?.at_ms ?? null}
             labels={labels}
-            highlightedAlarmId={focusedId} // the ring follows the focused alarm
+            highlightedAlarmId={ringedId}
             onHighlight={reportHighlight("alarm")}
             onShowOnMap={showOnMap}
             range={range}
@@ -153,6 +162,8 @@ export function OperatorScreen() {
                 focusedObject={focusedObject}
                 highlightedSensorId={highlight?.kind === "sensor" ? highlight.id : null}
                 onHighlight={reportHighlight("alarm")}
+                canSelect={canSelect}
+                onSelect={select}
                 focus={focus}
               />
             )}

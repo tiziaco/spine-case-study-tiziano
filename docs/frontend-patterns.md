@@ -477,12 +477,18 @@ const alarmed = useMemo(
 - **The review state** is `review: { atMs, alarmId } | null` (`Review`, `lib/highlight.ts`). `alarmId` is the
   alarm being replayed, or `null` when review came from dragging. The timeline's `onReview(atMs)` keeps the current
   `alarmId`; going live (`onReview(null)`, *Back to live*, the *Live* button, a thumb released at the right end)
-  clears both, so a selection cannot outlive review and lines never show in live for an alarm nobody points at.
+  clears both, so a selection cannot outlive review. The replayed alarm is the only one the map follows (lines,
+  ringed sensors, dimming): none in live, none in review by dragging, and hover never changes it.
 - **Replay** (the history icon on the Next up card and on every queue row) sets both: `T = replayStart(alarm,
   range)` (`lib/api/alarms.ts`), 3 s before `opened_at_ms`, clamped to the left end, `null` when the alarm opened
   before it. From review it jumps to that alarm's start and selects it. It cannot race the slider: Base UI commits
   a keyboard move at once (no pending send) and a drag holds the pointer. The review bar then reads "Replaying alarm
   N" before the picture text.
+- **A click on an alarm pin** selects its alarm too (`canSelect` and `select` on the screen). In review it keeps `T`
+  and sets only `alarmId`: the pin is on the map at `T`, and jumping would take that picture away. From live it is
+  the pin's Replay, and it does nothing when that Replay cannot (the alarm opened before the left end). The hover
+  label adds "click to replay" when a click selects. Enter on a focused pin does the same: Leaflet makes markers
+  focusable but turns Enter into a click only for a marker with a popup, so `AlarmPin` handles `keypress` itself.
 - **Review is blue**: the mode pill reads REVIEW and `T`, the map gets a blue frame, the review bar is blue.
 - The **alarm queue stays live in both modes**: reviewing the past must not hide a new alarm. The connection
   banner and the sensors pill keep their rules: they report on the live side.
@@ -604,7 +610,8 @@ const labels = useAlarmLabels(alarms.data)                       // session numb
 const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)   // the map needs groups.next
 const [highlight, setHighlight] = useState<Highlight>(null)      // { kind: "alarm" | "sensor", id } | null
 const [focus, setFocus] = useState<MapFocusRequest | null>(null) // Show on map: { lat, lon, seq }
-// <AlarmQueue groups={groups} labels={labels} highlightedAlarmId=… onHighlight=… onShowOnMap={showOnMap} />
+const focusedId = review?.alarmId ?? null                        // the map follows the replayed alarm only
+// <AlarmQueue groups={groups} labels={labels} highlightedAlarmId={highlightedAlarmId(highlight, review)} onHighlight=… onShowOnMap={showOnMap} />
 // <SiteMap … alarmed={alarmed} labels={labels} nextAlarmId={groups?.next?.id ?? null} onHighlight={setHighlight} focus={focus}
 //          focusedAlarmId={focusedId} focusedObject={objectOf(focusedAlarm, shown)} highlightedSensorId=… />
 ```
@@ -641,10 +648,11 @@ Alarms are a work queue (`components/alarms/`):
 - **Seen by chips** (`SeenByChips`, Next up card only): one per sensor in `alarm.sensors`, in id order. Live: filled
   while the sensor is in `fresh_sensors` of the alarm's object in the live picture (`objectOf(alarm, picture)`),
   outline otherwise; the state is in the accessible name. In review they are plain: T is answered by the map.
-- **Highlight**: hovering or focusing a row or the card sets `{ kind: "alarm", id }`; its pin gets a ring and its
-  label, and every other object and pin dims. `Highlight` stays hover/focus only. What the map and the queue follow
-  is `focusedAlarmId(highlight, review)` (`lib/highlight.ts`): the hovered alarm, else the replayed one. A sensor
-  highlight leaves the alarm slot empty, so the replay still shows. Hovering a pin highlights its row. A sensors-popover row sets
+- **Highlight**: hovering or focusing a row or the card sets `{ kind: "alarm", id }`, which rings that row or card
+  and changes nothing on the map: the map follows a click (Replay), never hover. `Highlight` stays hover/focus only.
+  The queue rings `highlightedAlarmId(highlight, review)` (`lib/highlight.ts`): the hovered alarm, else the replayed
+  one. A sensor highlight leaves the alarm slot empty, so the replayed alarm keeps its ring. Hovering a pin
+  highlights its row. A sensors-popover row sets
   `{ kind: "sensor", id }`. Each of these uses `useHighlightWhileActive(id, onHighlight)` (`lib/highlight.ts`), not
   bare mouseenter/leave: an element that unmounts or changes alarm under the pointer gets no mouseleave, so the hook
   reports the id it shows now and clears it on unmount (the popover closed with Escape, a pin whose object left,
@@ -701,13 +709,14 @@ react-leaflet on Leaflet.
   map ground (fixed, not metric: the scale bar gives distance).
 - **Alarm pins** (`AlarmPin`): an alarmed object is a numbered disc, solid red until acknowledged, then a red
   outline, above the others (`zIndexOffset`). `alarmPinIcon` caches its icons, so react-leaflet calls `setIcon`
-  only when the look changes. The Next up pin and the highlighted one keep their label above them ("person 10 s");
+  only when the look changes. A click selects its alarm (see Review). The Next up pin and the replayed one keep
+  their label above them ("person 10 s");
   the others show it on hover. Leaflet fixes a tooltip's `permanent` when it creates it, so the two kinds are two
   `Tooltip`s with different keys. A closed alarm marks nothing.
-- **The focused alarm and object.** `SiteMap` takes `focusedAlarmId` (hover, else replay) and `focusedObject` (the
-  object of the picture on screen with the alarm's `object_id`, or `null`). The pin ring and label, and the fading
-  of other objects, follow the focused alarm. A focused object that is not a pin in the picture on screen (in review
-  before `opened_at_ms`; after `closed_at_ms`, e.g. a closed Next up still tracked) keeps its grey shape
+- **The focused alarm and object.** `SiteMap` takes `focusedAlarmId` (the replayed alarm; `null` in live and in
+  review by dragging) and `focusedObject` (the object of the picture on screen with the alarm's `object_id`, or
+  `null`). The pin ring and label, and the fading of other objects, follow the focused alarm. A focused object that is not a pin in the picture on screen (in review
+  before `opened_at_ms`, or after `closed_at_ms` while the object is still tracked) keeps its grey shape
   (`map-object--focused`), is never faded, gets a neutral ring and the permanent label "Alarm N"; from
   `opened_at_ms` it is the red pin. If the object is a pin for another alarm (one object, two zones) the ring and
   label still go on it.

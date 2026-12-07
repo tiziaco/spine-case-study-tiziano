@@ -50,6 +50,7 @@ export const messages = {
     seenByCaption: "Seen by",
     sensorChip: (id: string, detecting: boolean) => `${id} · ${detecting ? "detecting" : "saw it"}`,
     pinLabel: (objectClass: string, duration: string) => `${objectClass} ${duration}`,
+    pinSelectHint: "click to replay", // after the pin label, on hover
     closedAt: (reason: string, time: string) => `${reason} at ${time}`,
     acknowledgedBy: (operator: string, time: string) => `acknowledged by ${operator} at ${time}`,
   },

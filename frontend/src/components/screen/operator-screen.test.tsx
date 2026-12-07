@@ -202,6 +202,34 @@ describe("OperatorScreen", () => {
       expect(replayButton(1)).toHaveAttribute("aria-pressed", "true")
     })
 
+    // Clicking a pin: from live it replays the alarm; in review it selects it at the same T.
+    const pin = (label: number) => [...document.querySelectorAll<HTMLElement>(".alarm-pin")].find((el) => el.textContent === String(label))!
+
+    it("replays an alarm from a click on its pin in live", () => {
+      liveScreen(frame(s(128), [drone]), [{ ...first, closed_at_ms: null, close_reason: null }], frame(s(140), [drone]))
+      fireEvent.click(pin(1))
+      expect(useSnapshot).toHaveBeenLastCalledWith(s(128))
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(1))
+    })
+
+    it("selects another alarm from a click on its pin in review, without moving T", () => {
+      const overlapping: Alarm = { ...second, opened_at_ms: s(135), closed_at_ms: s(150) }
+      liveScreen(frame(s(140), [drone, other]), [first, overlapping])
+      fireEvent.click(replayButton(1))
+      review(s(140))
+      fireEvent.click(pin(2))
+      expect(useSnapshot).toHaveBeenLastCalledWith(s(140))
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(2))
+      expect(pressedReplays()).toEqual([replayButton(2)])
+    })
+
+    it("selects an alarm from Enter on its pin, which the keyboard can reach", () => {
+      liveScreen(frame(s(128), [drone]), [{ ...first, closed_at_ms: null, close_reason: null }], frame(s(140), [drone]))
+      expect(pin(1)).toHaveAttribute("tabindex", "0")
+      fireEvent.keyPress(pin(1), { key: "Enter", code: "Enter", charCode: 13 })
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(1))
+    })
+
     it("replays another alarm while reviewing: jumps to its start and selects it", () => {
       liveScreen(frame(s(128), [drone, other]), [first, second])
       review(s(500)) // in review by dragging
@@ -215,40 +243,47 @@ describe("OperatorScreen", () => {
     })
   })
 
-  // Lines from the sensors detecting the focused alarm's object, in the picture on screen, and rings on them.
+  // Lines from the sensors detecting the replayed alarm's object, in the picture on screen, and rings on them. Only a
+  // Replay selects an alarm for the map: hovering one rings its card and leaves the map alone.
   describe("sensor lines", () => {
     const second: Alarm = { ...first, id: "a3f9c2e1-a2", object_id: other.id, opened_at_ms: s(331), closed_at_ms: s(353) }
     const seenBy = (object: PictureObject, ...fresh: string[]): PictureObject => ({ ...object, fresh_sensors: fresh })
     const lines = () => document.querySelectorAll("path.map-sensor-line")
     const rings = () => document.querySelectorAll("path.map-sensor--highlighted")
 
-    it("draws lines to the hovered alarm's object from the sensors detecting it", () => {
-      liveScreen(undefined, [openAlarm], frame(s(700), [seenBy(drone, "rf-1", "tower-e"), seenBy(other, "rf-2")]))
-      fireEvent.mouseEnter(screen.getByRole("article"))
+    it("draws lines to the replayed alarm's object from the sensors detecting it", () => {
+      liveScreen(frame(s(128), [seenBy(drone, "rf-1", "tower-e"), seenBy(other, "rf-2")]), [first])
+      fireEvent.click(replayButton(1))
       expect(lines()).toHaveLength(2)
       expect(rings()).toHaveLength(2)
-      fireEvent.mouseLeave(screen.getByRole("article"))
-      expect(lines()).toHaveLength(0)
-      expect(rings()).toHaveLength(0)
     })
 
-    it("draws no lines in live with nothing hovered", () => {
+    it("draws no lines in live, even with an alarm hovered", () => {
       liveScreen(undefined, [openAlarm], frame(s(700), [seenBy(drone, "rf-1", "tower-e")]))
+      fireEvent.mouseEnter(screen.getByRole("article"))
+      expect(screen.getByRole("article")).toHaveAttribute("data-highlighted", "true") // the card is ringed
       expect(lines()).toHaveLength(0)
       expect(rings()).toHaveLength(0)
     })
 
-    it("follows the hovered alarm while replaying another, and goes back on leave", () => {
+    it("draws no lines in review by dragging, even with an alarm hovered", () => {
+      liveScreen(frame(s(128), [seenBy(drone, "rf-1")]), [first])
+      review(s(128))
+      fireEvent.mouseEnter(screen.getByRole("article"))
+      expect(lines()).toHaveLength(0)
+    })
+
+    it("keeps the replayed alarm's lines while another alarm is hovered, which only rings its row", () => {
       liveScreen(frame(s(128), [seenBy(drone, "rf-1"), seenBy(other, "rf-2", "tower-e")]), [first, second])
       fireEvent.click(replayButton(1))
-      expect(lines()).toHaveLength(1)
       const row = screen.getAllByRole("listitem").find((item) => item.dataset.alarm === second.id)!
       fireEvent.mouseEnter(row)
-      expect(lines()).toHaveLength(2)
-      expect(rings()).toHaveLength(2)
-      fireEvent.mouseLeave(row)
+      expect(row).toHaveAttribute("data-highlighted", "true")
+      expect(screen.getByTestId("map-highlight")).toHaveTextContent(first.id)
       expect(lines()).toHaveLength(1)
       expect(rings()).toHaveLength(1)
+      fireEvent.mouseLeave(row)
+      expect(lines()).toHaveLength(1)
     })
 
     it("keeps the replayed alarm's lines while a sensor is hovered in the popover", async () => {
@@ -273,13 +308,10 @@ describe("OperatorScreen", () => {
       expect(rings()).toHaveLength(0)
     })
 
-    it("draws the lines from the picture at T in review", () => {
+    it("draws the lines from the picture at T, not the live one", () => {
       liveScreen(frame(s(128), [seenBy(drone, "rf-1")]), [first], frame(s(700), [seenBy(drone, "rf-1", "rf-2", "tower-e")]))
-      fireEvent.mouseEnter(screen.getByRole("article"))
-      expect(lines()).toHaveLength(3) // live
-      fireEvent.mouseLeave(screen.getByRole("article"))
       fireEvent.click(replayButton(1))
-      expect(lines()).toHaveLength(1) // at T
+      expect(lines()).toHaveLength(1)
     })
   })
 
@@ -489,11 +521,9 @@ describe("OperatorScreen", () => {
     expect(panel.compareDocumentPosition(screen.getByTestId("site-map"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
-  it("highlights the pin while its row is hovered", () => {
+  it("leaves the map alone while a row is hovered", () => {
     liveScreen(undefined, [openAlarm], frame(s(700), [drone]))
     fireEvent.mouseEnter(screen.getByRole("article"))
-    expect(screen.getByTestId("map-highlight")).toHaveTextContent(openAlarm.id)
-    fireEvent.mouseLeave(screen.getByRole("article"))
     expect(screen.getByTestId("map-highlight")).toBeEmptyDOMElement()
   })
 

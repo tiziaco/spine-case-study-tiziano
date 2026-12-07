@@ -17,7 +17,7 @@ type AlarmQueueProps = {
   site: Site | undefined // zone names and the timezone
   atMs: number | null // the live picture clock: durations
   labels: AlarmLabels
-  highlightedAlarmId: string | null // the focused alarm: hovered, else the replayed one
+  highlightedAlarmId: string | null // hovered, else the replayed one
   onHighlight: HighlightReport
   onShowOnMap: (alarm: Alarm) => void
   range: TimelineRange | null // the timeline's: where each alarm's replay can start

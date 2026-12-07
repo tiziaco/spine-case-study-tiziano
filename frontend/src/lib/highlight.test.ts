@@ -1,18 +1,18 @@
 import { act, renderHook } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
-import { focusedAlarmId, nextHighlight, useHighlightWhileActive } from "./highlight"
+import { highlightedAlarmId, nextHighlight, useHighlightWhileActive } from "./highlight"
 
 const T = 1_792_889_400_000
 
-describe("focusedAlarmId", () => {
+describe("highlightedAlarmId", () => {
   it("is the hovered alarm, else the replayed one, else none", () => {
     const review = { atMs: T, alarmId: "a1" }
-    expect(focusedAlarmId({ kind: "alarm", id: "a2" }, review)).toBe("a2")
-    expect(focusedAlarmId(null, review)).toBe("a1")
-    expect(focusedAlarmId({ kind: "sensor", id: "rf-1" }, review)).toBe("a1")
-    expect(focusedAlarmId(null, { atMs: T, alarmId: null })).toBeNull()
-    expect(focusedAlarmId(null, null)).toBeNull()
+    expect(highlightedAlarmId({ kind: "alarm", id: "a2" }, review)).toBe("a2")
+    expect(highlightedAlarmId(null, review)).toBe("a1")
+    expect(highlightedAlarmId({ kind: "sensor", id: "rf-1" }, review)).toBe("a1")
+    expect(highlightedAlarmId(null, { atMs: T, alarmId: null })).toBeNull()
+    expect(highlightedAlarmId(null, null)).toBeNull()
   })
 })
 

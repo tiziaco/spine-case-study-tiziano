@@ -95,6 +95,16 @@ Each entry: what the brief left open, what I chose, why, and the alternative I r
 
 **Rejected.** *The 10 s track life.* It would keep a sensor "detecting" up to ~10 s after its last report and blur a second-by-second replay.
 
+### Which alarm the map draws sensor lines for
+
+**Left open.** The brief asks for a live map and an alarm queue. It does not say how the operator links an alarm to the sensors that saw it.
+
+**Chosen.** Only the replayed alarm. Clicking Replay selects it: the map draws a line from each sensor detecting its object (its `fresh_sensors`) to the object, rings those sensors and dims everything else. Clicking an alarm's pin on the map selects it too: in review at the same moment, so two alarms on the map together can be compared without the timeline moving; from live by replaying it, as its Replay button does. The selection holds while the operator drags the timeline and ends on going back to live. In live, and in review entered by dragging, there are no lines. Hovering an alarm, or its pin, only rings its card in the sidebar.
+
+**Why.** One rule that is easy to state: a click selects, hover points. Before, hover took the map over from the replay: hovering another alarm while replaying one swapped in that alarm's object, which is often not on the map at the replayed time, so the lines vanished and every object dimmed. In live the Next up card's "Seen by" chips already name the sensors detecting it now, from the same `fresh_sensors`, and the live map stays free of lines.
+
+**Rejected.** *Hover over the replay* (the previous rule), for the reason above. *Hover wins only when the hovered alarm's object is on the map at T.* The lines would switch on some hovers and not others. *Lines for the Next up alarm in live.* It would always dim the other open alarms, or need a second rule for dimming. *Lines in review by dragging.* Nothing is selected: lines for every pin at T cannot be told apart when alarms overlap, and picking one would be a hidden rule. *A pin click as the Replay button in review too*, jumping to 3 s before the alarm opened: one rule, but it moves the picture away from the moment where both alarms were on the map.
+
 ### What the operator sees when a sensor goes silent
 
 **Left open.** The brief says nothing about sensor health. The feed has a heartbeat every 2 s per sensor and three silences: `rf-2` for 6 s at 449 s (it then reports `booting`), `tower-s` for 8 s at 900 s, and `tower-e` for 45 s at 1110 s.

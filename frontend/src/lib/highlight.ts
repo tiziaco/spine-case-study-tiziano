@@ -56,8 +56,9 @@ export function useHighlightWhileActive(id: string, onHighlight: HighlightReport
   )
 }
 
-// Hover wins over the replayed alarm; a sensor highlight leaves the alarm slot empty, so the replay still shows.
-export function focusedAlarmId(highlight: Highlight, review: Review | null): string | null {
+// The alarm ringed in the sidebar: the hovered one, else the replayed one. A sensor highlight leaves the alarm slot
+// empty, so the replayed alarm keeps its ring. The map never follows hover: it follows the replayed alarm only.
+export function highlightedAlarmId(highlight: Highlight, review: Review | null): string | null {
   if (highlight?.kind === "alarm") return highlight.id
   return review?.alarmId ?? null
 }

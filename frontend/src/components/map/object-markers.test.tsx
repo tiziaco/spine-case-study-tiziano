@@ -15,7 +15,7 @@ vi.mock("react-leaflet", () => ({
   Marker: (props: {
     children: ReactNode
     icon: DivIcon
-    eventHandlers?: { mouseover?: () => void; mouseout?: () => void }
+    eventHandlers?: { mouseover?: () => void; mouseout?: () => void; click?: () => void }
   }) => (
     <div
       data-testid="marker"
@@ -23,6 +23,7 @@ vi.mock("react-leaflet", () => ({
       data-html={props.icon.options.html as string}
       onMouseEnter={() => props.eventHandlers?.mouseover?.()}
       onMouseLeave={() => props.eventHandlers?.mouseout?.()}
+      onClick={() => props.eventHandlers?.click?.()}
     >
       {props.children}
     </div>
@@ -74,6 +75,8 @@ const show = (props: Partial<Props> = {}) =>
       focusedLabel={null}
       atMs={AT}
       onHighlight={() => {}}
+      canSelect={() => true}
+      onSelect={() => {}}
       {...props}
     />,
   )
@@ -154,9 +157,30 @@ it("clears the highlight when a hovered pin goes away", () => {
       focusedLabel={null}
       atMs={AT}
       onHighlight={onHighlight}
+      canSelect={() => true}
+      onSelect={() => {}}
     />,
   )
   expect(onHighlight).toHaveBeenLastCalledWith("a4", false)
+})
+
+it("selects the alarm from a click on its pin, and says so on hover", () => {
+  const onSelect = vi.fn()
+  pinned({ onSelect })
+  const [dronePin, personPin] = screen.getAllByTestId("marker")
+  fireEvent.click(personPin)
+  expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a5" }))
+  fireEvent.click(dronePin)
+  expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a4" }))
+  expect(screen.getAllByTestId("tooltip")[1]).toHaveTextContent(messages.alarms.pinSelectHint)
+})
+
+it("does nothing on a click on a pin that cannot be selected, and gives no hint", () => {
+  const onSelect = vi.fn()
+  pinned({ onSelect, canSelect: (alarm) => alarm.id !== "a5" })
+  fireEvent.click(screen.getAllByTestId("marker")[1])
+  expect(onSelect).not.toHaveBeenCalled()
+  expect(screen.getAllByTestId("tooltip")[1]).not.toHaveTextContent(messages.alarms.pinSelectHint)
 })
 
 it("rings and labels the focused object before its alarm opens, and never fades it", () => {

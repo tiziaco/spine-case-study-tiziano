@@ -257,6 +257,13 @@ def test_three_checks_inside_a_zone_queue_one_open_alarm(guarded: LiveState) -> 
     assert (change.opened_at_ms, change.last_seen_at_ms, change.closed_at_ms) == (T0 + 1000, T0 + 2000, None)
 
 
+def test_one_detection_inside_a_zone_queues_no_alarm(guarded: LiveState) -> None:
+    guarded.ingest(detection("n-1", ts=T0))  # one frame in the yard, then only heartbeats
+    for s in range(1, 6):
+        guarded.ingest(status(ts=T0 + s * 1000))  # the steps at 1, 2 and 3 s see a fresh position
+    assert guarded.pending_alarm_changes() == []
+
+
 def test_the_pending_store_keeps_the_latest_change_per_alarm(guarded: LiveState) -> None:
     open_alarm(guarded)
     guarded.ingest(detection("n-4", ts=T0 + 4000))  # the step at 4 s sees the detection of 3 s

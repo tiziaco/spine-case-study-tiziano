@@ -14,7 +14,7 @@ What I chose where the brief left it open, and why. The entries follow the data:
 | 3 | A sensor goes silent | Silent after 5 s with no message. Shown in the top bar and on the map. No alarm. |
 | 4 | What one alarm is | One object in one zone for one stay. |
 | 5 | Which objects raise an alarm | The classes in the zone's list. One sensor is enough, and a drone needs no RF. `unknown` never alarms. |
-| 6 | When an alarm opens | After 3 consecutive seconds inside the zone. |
+| 6 | When an alarm opens | After 3 consecutive seconds inside the zone, each with a new detection. |
 | 7 | When an alarm closes | "Left" after 5 consecutive seconds outside, "lost" when the object disappears inside. A return is a new alarm. |
 | 8 | Acknowledging a closed alarm | Same as an open one. A closed alarm stays in the list until acknowledged. |
 | 9 | Open alarms after a restart | They close as "interrupted". An intruder still in the zone raises a new alarm. |
@@ -90,11 +90,13 @@ Each zone lists the classes it alarms on. The brief does not say what to do with
 
 "Enters a zone" could mean the first position inside, or the moment the system is sure. The brief prices both mistakes: a needless alarm costs the operator's trust, a missed intrusion costs the site.
 
-**Decision.** An alarm opens when the object has been inside the zone (buffer included, hole excluded) for 3 consecutive seconds. Its "since" time is the first of them.
+**Decision.** An alarm opens when the object has been inside the zone (buffer included, hole excluded) for 3 consecutive seconds. Its "since" time is the first of them. A second counts only when the object has a detection newer than the last one counted. A second with nothing new is skipped: it neither counts nor starts the count again.
 
 **Why.** With every sensor working, the wait changes nothing: the 8 intrusions last 17–93 s and open one alarm each. The wait is for reduced coverage, which the recording has (`tower-e` is silent for 45 s). I re-ran each case with only two of its sensors. Opening on the first second gives 17 false alarms from the two drones that only come near a zone. Waiting 3 s gives none, and no real intrusion is missed in any of the 90 reduced runs.
 
-**Cost.** 2 s of delay, about 36 m for a drone at 18 m/s. A stay under 3 s raises nothing.
+**Why a new detection each time.** A detection keeps its object on the map for 3 s. Counting those seconds alone, one stray detection inside a zone would pass all three checks and open an alarm.
+
+**Cost.** 2 s of delay, about 36 m for a drone at 18 m/s. With only one or two sensors on the object, 1–2 s more, because a second with no new detection does not count. A stay under 3 s raises nothing, and neither does a single detection.
 
 **Assumption: the hole stays open.** A drone hovers for 80 s in the hole of `restricted-core` and raises no alarm, because the site file leaves the hole out of the zone. If the site wants this alarmed, the change is in `site.geojson`, not in code.
 

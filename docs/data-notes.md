@@ -113,7 +113,7 @@ Each one is decided. The reasons and numbers are in [`DECISIONS.md`](../DECISION
   position never flickers into the zone.
 - **Buffer**: the 950 s drone is only caught if the buffer is applied.
 - **One-frame hits** (`N-0157`, `RF-1-4`, n=1): noise or a real brief intrusion? Trade-off between
-  operator trust and a missed intrusion. Decided: an alarm opens after 3 consecutive seconds inside.
+  operator trust and a missed intrusion. Decided: an alarm opens after 3 consecutive seconds inside, each with a new detection.
 - **Tower-only drones** (674 s, 809 s): no RF signature. Could be an RF-silent (autonomous) drone or
   birds misclassified. Three towers agree. Decided: they alarm, and the alarm lists the sensors that saw it.
 - **`unknown` and `bird` traffic** crosses every zone repeatedly. No zone lists `unknown` in its alarm

@@ -59,6 +59,20 @@ def test_a_stay_under_three_checks_raises_nothing() -> None:
     assert opened.opened_at_ms == at(3)  # the count started again
 
 
+def test_one_detection_inside_opens_no_alarm() -> None:
+    r = rules()
+    one_detection = replace(thing(), last_seen_ms=at(-1))  # its position stays fresh for 3 s: three checks see it
+    assert [r.step([one_detection], at(s)) for s in range(0, 3)] == [[], [], []]
+
+
+def test_a_check_with_no_new_detection_neither_counts_nor_restarts_the_count() -> None:
+    r = rules()
+    assert check(r, range(0, 2), thing()) == []  # two counted
+    assert r.step([replace(thing(), last_seen_ms=at(1))], at(2)) == []  # still fresh, nothing new: not the third
+    [opened] = check(r, range(3, 4), thing())
+    assert opened.opened_at_ms == at(0)  # the same count went on
+
+
 def test_two_intruders_in_one_zone_are_two_alarms() -> None:
     changes = check(rules(), range(0, 3), thing(id="test-1"), thing(id="test-2"))
     assert [(c.alarm_id, c.object_id) for c in changes] == [("test-a1", "test-1"), ("test-a2", "test-2")]
@@ -133,11 +147,11 @@ def test_an_object_that_leaves_and_ends_within_five_checks_closes_as_left() -> N
 
 def test_the_alarm_lists_every_sensor_that_saw_the_object_during_the_stay() -> None:
     r = rules()
-    r.step([thing(cls="drone", sensors=("tower-e",))], at(0))
-    r.step([thing(cls="drone", sensors=("tower-e", "tower-n"))], at(1))
-    [opened] = r.step([thing(cls="drone", sensors=("tower-n",))], at(2))
+    check(r, range(0, 1), thing(cls="drone", sensors=("tower-e",)))
+    check(r, range(1, 2), thing(cls="drone", sensors=("tower-e", "tower-n")))
+    [opened] = check(r, range(2, 3), thing(cls="drone", sensors=("tower-n",)))
     assert opened.sensors == ("tower-e", "tower-n")  # a drone with no RF alarms, and lists towers only
-    [update] = r.step([thing(cls="drone", sensors=("tower-w",))], at(3))
+    [update] = check(r, range(3, 4), thing(cls="drone", sensors=("tower-w",)))
     assert update.sensors == ("tower-e", "tower-n", "tower-w")
 
 
@@ -183,8 +197,7 @@ def test_interrupt_closes_the_open_alarms_at_their_last_seen_time() -> None:
 
 def test_interrupt_never_closes_an_alarm_before_it_opened() -> None:
     r = rules()
-    one_detection = replace(thing(), last_seen_ms=at(-1))  # fresh for the next 3 s, so it passes 3 checks
-    for s in range(0, 3):
-        r.step([one_detection], at(s))
+    for s, seen_ms in enumerate((T0 - 900, T0 - 800, T0 - 700)):  # three late detections, each still fresh
+        r.step([replace(thing(), last_seen_ms=seen_ms)], at(s))
     [closed] = r.interrupt()
     assert (closed.opened_at_ms, closed.closed_at_ms) == (at(0), at(0))  # not at(-1), its last seen time

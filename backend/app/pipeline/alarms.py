@@ -1,7 +1,9 @@
 """Stage 9: turn the objects of each 1 s picture into alarms. One alarm is one object, one zone, one stay.
 
 - Checked once per step, only in the zones that list the object's class, and only on a fresh (fused) position.
-- Opens after 3 consecutive checks inside; the opened time is the first of them.
+- Opens after 3 consecutive checks inside; the opened time is the first of them. A check counts only when the
+  object has a detection newer than the last one counted: a position stays fresh for 3 s, so one detection alone
+  would pass 3 checks. A fresh check with nothing new neither counts nor restarts the count.
 - Closes as `left` after 5 consecutive checks outside, at the first; a return before the fifth keeps it open.
 - Closes as `lost` when the object ends inside, or as `left` when it ends during the count outside.
 - `interrupt()` closes every open alarm at its last seen time (a fresh picture). DECISIONS.md has the reasons.
@@ -41,6 +43,7 @@ class _Run:
 
     first_ms: EpochMs
     count: int = 0
+    seen_ms: EpochMs = -1  # the object's last detection at the last check counted
     sensors: set[str] = field(default_factory=set)
 
 
@@ -86,8 +89,11 @@ class AlarmRules:
                         changes.append(change)
                 elif zone.id in inside:
                     run = runs[key] = self._runs.get(key) or _Run(at_ms)
-                    run.count += 1
                     run.sensors.update(obj.sensors)
+                    if obj.last_seen_ms <= run.seen_ms:
+                        continue  # the same detection as the last check counted: the run goes on, uncounted
+                    run.count += 1
+                    run.seen_ms = obj.last_seen_ms
                     if run.count == self._open_checks:
                         del runs[key]
                         changes.append(self._raise(key, run, obj))
@@ -103,8 +109,8 @@ class AlarmRules:
     def interrupt(self) -> list[AlarmChange]:
         """Close every open alarm at its last seen time and forget the runs. The id counter goes on.
 
-        Last seen can be up to 3 s before the opened time (one detection can pass all 3 checks), so never close
-        before the open."""
+        Last seen can be before the opened time (a check sees a detection up to 3 s old), so never close before
+        the open."""
         changes = [
             self._close(key, max(state.alarm.last_seen_at_ms, state.alarm.opened_at_ms), "interrupted")
             for key, state in list(self._open.items())

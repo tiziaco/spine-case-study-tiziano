@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     # A track silent this long (picture clock) is dropped, so a reused track ID starts fresh (data-notes #13).
     # Decided: 1.6 s above the worst first-copy lag (8.4 s), far below the 51 s before W-0101 is reused.
     track_timeout_s: float = 10.0
-    # Correlation gates, DECISIONS.md "How detections from several sensors become one object".
+    # Correlation gates, DECISIONS.md "How tracks from several sensors become one object".
     correlation_gate_airborne_m: float = 150.0  # drone, bird
     correlation_gate_ground_m: float = 50.0  # person, vehicle, unknown
     fusion_fresh_s: float = 3.0  # a track updated this recently counts towards its object's position (same entry)

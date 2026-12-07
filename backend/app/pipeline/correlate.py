@@ -1,7 +1,7 @@
 """Stage 7: group the sensor tracks that see the same physical thing into one object, and fuse its position.
 
-Each real intrusion is seen by 3–6 sensors, each with its own track ID. Two rules (DECISIONS.md, "How detections
-from several sensors become one object"):
+Each real intrusion is seen by 3–6 sensors, each with its own track ID. Two rules (DECISIONS.md, "How tracks from
+several sensors become one object"):
 
 - Match once, when a track starts. It joins the nearest live object of its class that has no track from its
   sensor yet, within the gate (150 m for drone and bird, 50 m for the rest); otherwise it starts a new object.

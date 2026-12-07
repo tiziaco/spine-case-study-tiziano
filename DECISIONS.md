@@ -9,12 +9,12 @@ What I chose where the brief left it open, and why. The entries follow the data:
 
 | # | Open point | Decision |
 |---|---|---|
-| 1 | How detections become one object | A new sensor track joins the nearest object of its class within 150 m (drone, bird) or 50 m (the rest), one track per sensor. The position weights each sensor by its stated accuracy. |
+| 1 | How tracks become one object | A new sensor track joins the nearest object of its class within 150 m (drone, bird) or 50 m (the rest), one track per sensor. The position is a mean weighted by each detection's stated error. |
 | 2 | Which clock is "now" | The latest timestamp from a sensor with a trusted clock. `rf-2` is not trusted. |
 | 3 | A sensor goes silent | Silent after 5 s with no message. Shown in the top bar and on the map. No alarm. |
 | 4 | What one alarm is | One object in one zone for one stay. |
 | 5 | Which objects raise an alarm | The classes in the zone's list. One sensor is enough, and a drone needs no RF. `unknown` never alarms. |
-| 6 | When an alarm opens | After 3 consecutive seconds inside the zone, each with a new detection. |
+| 6 | When an alarm opens | After 3 checks in a row inside the zone, one per second, each with a new detection. |
 | 7 | When an alarm closes | "Left" after 5 consecutive seconds outside, "lost" when the object disappears inside. A return is a new alarm. |
 | 8 | Acknowledging a closed alarm | Same as an open one. A closed alarm stays in the list until acknowledged. |
 | 9 | Open alarms after a restart | They close as "interrupted". An intruder still in the zone raises a new alarm. |
@@ -23,29 +23,26 @@ What I chose where the brief left it open, and why. The entries follow the data:
 
 ## From detections to a picture
 
-### How detections from several sensors become one object
+### How tracks from several sensors become one object
 
-The brief alarms on "an object". The feed only has per-sensor tracks, 906 of them, and nothing says which ones are the same thing.
+The brief alarms on "an object". Each sensor already follows what it sees: its detections of one thing carry the same track ID, so one detection to the next needs no matching. What the feed does not say is which tracks from different sensors are the same thing. There are 906 tracks.
 
-**Decision.** A new sensor track joins the nearest live object of the same class that has no track from that sensor yet, if it is within 150 m (drone, bird) or 50 m (person, vehicle, unknown). Otherwise it starts a new object. The track stays with that object until it ends, 10 s after its last detection. The object's position combines the tracks updated in the last 3 s, each weighted by the sensor's own stated accuracy.
+**Decision.** Two steps.
+
+1. **Which tracks are the same thing: nearest neighbour with a gate.** This runs once per track, when a sensor starts reporting something new. The track joins the nearest live object of the same class that has no track from that sensor yet, if that object is within 150 m (drone, bird) or 50 m (person, vehicle, unknown). Otherwise it starts a new object. The track then stays with that object until it ends, 10 s after its last detection. The gate is the distance between two sensors' views of one thing, never between two detections of one track.
+2. **Where the object is: a mean weighted by each detection's error ellipse.** A tower states its error in range and in bearing, so its ellipse is long along its line of sight and narrow across it. An RF sensor states one radius, a circle. The position is the weighted least-squares mean of the tracks updated in the last 3 s, each weighted by the inverse of its ellipse. With no track that recent, the object keeps its last position.
 
 **Why.**
 
-- **The gates.** Two sensors place the same drone up to 142 m apart, and two different drones never come within 660 m, so 150 m sits safely between.
-- **Matching once, one track per sensor.** Two people pass within 2.5 m of each other, closer than two sensors' views of one person (8 m). Distance alone cannot separate them. This rule does.
-- **The weighting.** A tower knows direction to about 1 m and distance only to 20–40 m. With the weighting, each of the 8 intrusions is one unbroken stay in its zone. A plain mean breaks them into 14–19.
-
-On the recording 906 tracks become 470 objects, and all 7 drones and all 76 people are one object each.
-
-**Not chosen.** A full tracker with a motion model: more code than the alarm classes need, and I did not measure it.
-
-**Known weak spot.** Vehicles following each other on the road sometimes share an object or split (8 of 70). No zone alarms on vehicles.
+- **The gates.** A tower knows direction well and distance poorly: its range error is about 10 m for a person and about 30 m for a drone. Two towers look from different directions, so their positions for one thing land far apart. Two sensors place the same drone up to 142 m apart and the same person up to about 30 m apart. Different drones never come within 660 m, and the nearest other person a track could have joined was more than 250 m away. So 150 m and 50 m each sit between. A 30 m ground gate already splits one person in two.
+- **Matching once, one track per sensor.** Two people pass within 2.5 m of each other, closer than two sensors' views of one person. Distance alone cannot separate them. This rule does: a tower that sees two people has two tracks, and the second cannot join the object that holds the first.
+- **The weighting.** A tower knows direction to about 1 m, so its position is good across its line of sight and poor along it. With the weighting, each of the 8 intrusions is one unbroken stay in its zone. A plain mean breaks them into 14–19.
 
 ### Which clock drives the picture
 
 "Live" and "the last 15 minutes" need a "now". The six sensor clocks do not agree, and a recording cannot use the server clock: its timestamps are in another month, and at `--speed 10` it runs ten times faster.
 
-**Decision.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used, and its timestamps never move the clock. Zones and alarms are checked once per second of this clock. One broken sensor clock cannot carry it far: a timestamp more than 60 s ahead is dropped, and the clock only starts once two trusted sensors agree within 60 s.
+**Decision.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used, and its timestamps never move the clock. Zones and alarms are checked once per second of this clock. One broken sensor clock can move it by at most 60 s: a timestamp further ahead is dropped, and the clock only starts once two trusted sensors agree within 60 s.
 
 **Why.** `sensors.json` marks `rf-2`'s clock "not verified", and the data agrees: it runs 2–3 s ahead of the others. With `rf-2` moving the clock, the clock stood still on 354 of 1,197 one-second reads and jumped 2 s on 352. Without it, the clock advanced by about 1 s on all 1,197. Checking in feed time also gives the same alarms at any replay speed and in tests.
 
@@ -53,11 +50,11 @@ On the recording 906 tracks become 470 objects, and all 7 drones and all 76 peop
 
 ### What the operator sees when a sensor goes silent
 
-The brief says nothing about sensor health. The feed has a heartbeat every 2 s per sensor and three silences: 6 s (`rf-2`), 8 s (`tower-s`) and 45 s (`tower-e`).
+The brief says nothing about sensor health. The feed has a heartbeat every 2 s per sensor, carrying its state (`ok` or `booting`), and three silences: 6 s (`rf-2`), 8 s (`tower-s`) and 45 s (`tower-e`).
 
 **Decision.** A sensor is silent when no message of any kind has arrived from it for 5 s. While a sensor is silent or booting, the Sensors pill in the top bar turns amber and lists it with the time since when, and its marker on the map changes. A sensor fault raises no alarm and needs no acknowledgement.
 
-**Why.** The longest normal gap between two messages from one sensor is 2.3 s, so 5 s raises no false flag and catches all three silences. For `tower-e` the flag comes up 5 s before the 9 objects only it could see leave the map. For the next 36 s the map shows empty ground where 6 people are walking, and the flag is what tells the operator. No zone goes unwatched: by the ranges in `sensors.json`, each zone stays in range of at least two sensors with any one sensor out.
+**Why.** The longest normal gap between two messages from one sensor is 2.3 s, so 5 s raises no false flag and catches all three silences. For `tower-e` the flag comes up 5 s before the 9 objects only it could see, 6 of them people, leave the map. For the next 36 s the map shows empty ground where those 6 people are walking, and the flag is what tells the operator. No zone goes unwatched: by the ranges in `sensors.json`, each zone stays in range of at least two sensors with any one sensor out.
 
 **Not chosen.** A sensor fault as an alarm to acknowledge: it would add 3 alarms to the 8 real ones. On a real site I would raise one after a longer silence.
 
@@ -73,7 +70,7 @@ The brief says what an alarm tells the operator. It does not say what counts as 
 
 **Not chosen.** One alarm per object: an operator who acknowledged the drone in `north-approach` gets nothing new when it enters the core. One alarm per zone: a second intruder in a zone already in alarm raises nothing.
 
-### Which objects raise an alarm (`unknown` class, drones seen only by the tower)
+### Which objects raise an alarm (`unknown` class, drones seen only by the towers)
 
 Each zone lists the classes it alarms on. The brief does not say what to do with an object the cameras cannot classify, or with a drone that only the towers see.
 
@@ -82,7 +79,7 @@ Each zone lists the classes it alarms on. The brief does not say what to do with
 **Why.**
 
 - **`unknown`.** The zone file is the site's own statement of what matters, and no zone lists `unknown`. Alarming on it would add 18 alarms to the 8 real ones in 20 minutes. Those objects do not behave like intruders: all 192 live 39 s or less, and the ones inside a zone appear there, drift 2–24 m and vanish.
-- **Drones without RF.** 2 of the 5 drone intrusions have no RF signal. Three towers call each a drone, and they fly at 16.5 and 18.1 m/s, like the drones RF does see and faster than any of the 121 birds (13.8 m/s at most). Requiring RF would miss both.
+- **Drones without RF.** 2 of the 5 drone intrusions have no RF signal. Three towers call each a drone, and they fly at 16.5 and 18.1 m/s, like the drones RF does see and faster than any bird (13.8 m/s at most). Requiring RF would miss both.
 
 **Not chosen.** A second, low-priority list for `unknown` or for drones without RF: a drone flying with its radio off is the more serious case, and it would sit where the operator looks last.
 
@@ -90,9 +87,9 @@ Each zone lists the classes it alarms on. The brief does not say what to do with
 
 "Enters a zone" could mean the first position inside, or the moment the system is sure. The brief prices both mistakes: a needless alarm costs the operator's trust, a missed intrusion costs the site.
 
-**Decision.** An alarm opens when the object has been inside the zone (buffer included, hole excluded) for 3 consecutive seconds. Its "since" time is the first of them. A second counts only when the object has a detection newer than the last one counted. A second with nothing new is skipped: it neither counts nor starts the count again.
+**Decision.** Each zone is checked once per second. An alarm opens after 3 checks in a row that find the object inside, each with a detection newer than the last one counted. Its "since" time is the first of them. A check with nothing new is skipped: it neither counts nor starts the count again. A check that finds the object outside starts the count again. "Inside" is the zone as the site file gives it: with its buffer (75 m on `north-approach`, none on the other two) and without its hole.
 
-**Why.** With every sensor working, the wait changes nothing: the 8 intrusions last 17–93 s and open one alarm each. The wait is for reduced coverage, which the recording has (`tower-e` is silent for 45 s). I re-ran each case with only two of its sensors. Opening on the first second gives 17 false alarms from the two drones that only come near a zone. Waiting 3 s gives none, and no real intrusion is missed in any of the 90 reduced runs.
+**Why.** With every sensor working, the wait changes nothing: the 8 intrusions last 17–93 s and open one alarm each. The wait is for reduced coverage, which the recording has (`tower-e` is silent for 45 s). I re-ran each case with fewer sensors: 57 runs with two of its sensors and 33 with one. With two sensors, opening on the first check gives 17 false alarms from the two drones that only come near a zone, and waiting for 3 gives none. No real intrusion is missed in any of the 90 runs.
 
 **Why a new detection each time.** A detection keeps its object on the map for 3 s. Counting those seconds alone, one stray detection inside a zone would pass all three checks and open an alarm.
 
@@ -114,7 +111,7 @@ After a close, a return is a new alarm with its own acknowledgement. The object 
 **Why.**
 
 - **Two endings.** Seven of the 8 stays end with the object leaving. One ends with a person vanishing inside `restricted-core`, when all four towers lose them. Those endings call for different reactions, so the alarm says which one happened.
-- **The 5 s hold.** Under reduced coverage the position wobbles across the zone edge. Re-running each intrusion with two sensors, closing on the first second outside splits 4 of 57 runs into several alarms, and the 5 s hold splits none. Each split is a new unacknowledged alarm for an intrusion the operator has already handled.
+- **The 5 s hold.** Under reduced coverage the position wobbles across the zone edge. In the same 57 two-sensor runs, closing on the first second outside splits 4 into several alarms, and the 5 s hold splits none. Each split is a new unacknowledged alarm for an intrusion the operator has already handled.
 - **A return is a new alarm.** The old one may already be acknowledged. Reopening it would either hide the return or wipe the acknowledgement.
 
 **Cost.** An alarm shows as open for 5 s after the object has gone. Its recorded closed time is still the second it left.
@@ -123,9 +120,9 @@ After a close, a return is a new alarm with its own acknowledgement. The object 
 
 The brief says an acknowledgement records who and when. It does not say what happens when the object has gone before anyone acknowledged.
 
-**Decision.** A closed alarm is acknowledged the same way as an open one. Closing never acknowledges, and acknowledging never closes. A closed alarm stays in the list until it is acknowledged. Once closed and acknowledged, it moves below the others and leaves the list 15 minutes after it closed. The order is unacknowledged first, then oldest first, whether open or closed.
+**Decision.** A closed alarm is acknowledged the same way as an open one. Closing never acknowledges, and acknowledging never closes. A closed alarm stays in the list until it is acknowledged. Once closed and acknowledged, it leaves the list 15 minutes after it closed. The list has three groups: unacknowledged alarms, open or closed, oldest first; then acknowledged alarms still open, oldest first; then acknowledged and closed ones, latest closed first.
 
-**Why.** Five of the 8 alarms are open for under 30 s (all drones), so an operator who takes half a minute acknowledges a closed alarm more often than an open one. A drone that crossed the core for 19 s is something the operator has to see, and the acknowledgement is the record that they did. Open does not rank above closed, because the person lost inside `restricted-core` is a closed alarm and the most serious of the 8. The 15 minutes match the timeline, so the operator can still look at what happened.
+**Why.** Five of the 8 alarms are open for under 30 s (all drones), so an operator who takes half a minute acknowledges a closed alarm more often than an open one. A drone that crossed the core for 19 s is something the operator has to see, and the acknowledgement is the record that they did. Among unacknowledged alarms, open does not rank above closed, because the person lost inside `restricted-core` is a closed alarm and the most serious of the 8. The 15 minutes match the timeline, so the operator can still look at what happened.
 
 **Not chosen.** Acknowledging automatically on close: the five short crossings would clear themselves with nobody having looked.
 
@@ -147,7 +144,7 @@ Alarms and acknowledgements are in SQLite and survive a restart. Objects are in 
 
 The brief asks for "what the picture was at any moment in the last 15 minutes". That could mean what the system knew at that moment, or what it knows now about that moment.
 
-**Decision.** The picture at T is what the system knew at T. One picture is saved per second (objects with their positions, sensor states) and never rewritten. The last 900 are kept. On the map an object is marked as in alarm at T when an alarm on it covers T. The alarm list stays live while the operator looks back.
+**Decision.** The picture at T is what the system knew at T. One picture is saved per second (objects with their positions, sensor states) and never rewritten. The last 900 are kept (15 minutes). On the map an object is marked as in alarm at T when an alarm on it covers T. The alarm list stays live while the operator looks back.
 
 **Why.** The saved pictures are the ones the alarms were decided on, so the map at T agrees with the alarm list. Late data is rare: 110 of 58,620 detections arrive more than 1 s late, and rebuilding would change 9 seconds of 1,200. The list stays live so a new alarm is never hidden while the operator looks at the past.
 
@@ -169,7 +166,7 @@ The site is in `Europe/Berlin`, and the recording crosses the autumn clock chang
 - **Frontend in Next.js, exported as static files.** Next.js is the framework I use in production. One operator screen needs no server rendering, so the build is plain files and no Node server runs on site.
 - **One process, one origin.** FastAPI serves the UI and the API. No CORS, nothing between the browser and the SSE stream, and an offline site has one container to load and restart.
 - **Alarms and acks in SQLite; the 15-minute history in memory.** Acks are the operator's record and must survive a restart. The cost: a restart empties the timeline, including the 15 minutes before it. On a real site I would persist that window.
-- **SSE for server → client, REST for acks.** Almost all traffic is pushed. The ack needs a clear result and is idempotent: the first ack wins. On reconnect the client reloads a snapshot; one known gap in that flow is described in [`docs/architecture.md`](docs/architecture.md#connection-flow).
+- **SSE for server → client, REST for acks.** Almost all traffic is pushed. The ack needs a clear result and is idempotent: the first ack wins. On reconnect the client reloads a snapshot. One gap is known: an event that arrives during the reload can be overwritten by the older response ([`docs/architecture.md`](docs/architecture.md#connection-flow)).
 
 ## What I did not verify
 
@@ -202,7 +199,7 @@ Only tests with constructed inputs cover these.
 
 ### Before a real deployment
 
-- **The clock.** "Now" should be the server clock synced to the site's PTP source, with each sensor's offset measured against it. Here the untrusted sensor is named by hand, and a tower clock drifting by less than 60 s would go unnoticed. Worse, one timestamp up to 60 s ahead from a trusted sensor blinds the picture for that long ("Which clock drives the picture"). Two sensors have to agree to start the clock, and the same rule should hold for every advance: the clock as the second-latest trusted time, so no sensor moves it alone. Not built. `acked_at`, the audit record, is the server's wall clock and needs the same sync on an offline site.
+- **The clock.** "Now" should be the server clock synced to the site's PTP source, with each sensor's offset measured against it. Here the untrusted sensor is named by hand, and a tower clock drifting by less than 60 s would go unnoticed. Worse, one timestamp up to 60 s ahead from a trusted sensor moves the clock there. Every other sensor's detections then count as up to 60 s old: the tracks expire and the map stays empty until the other sensors catch up. Two sensors have to agree to start the clock, and the same rule should hold for every advance: the clock as the second-latest trusted time, so no sensor moves it alone. Not built. `acked_at`, the audit record, is the server's wall clock and needs the same sync on an offline site.
 - **Operator identity.** There is no login: the UI opens as a fixed demo user (`lib/operator.ts`), and the backend trusts the name sent with each ack. A real site needs authentication that works offline, with the operator taken from the session.
 - **Downtime.** An intruder who leaves while the system is down leaves an "interrupted" alarm and no record of leaving.
 - **Coverage.** "No zone goes unwatched" uses the nominal ranges in `sensors.json`. I did not check terrain or line of sight.

@@ -137,7 +137,7 @@ Alarms and acknowledgements are in SQLite and survive a restart. Objects are in 
 
 **Why.** An alarm left open would claim something is in the zone now, at a position that no longer updates. Closing it as "lost" would say the sensors lost the intruder, when it was the system that stopped watching. I cut the recording at two points inside each of the 8 intrusions and started from there: in all 16 runs the alarm is raised again 2–3 s after data returns.
 
-**Cost.** One more acknowledgement per intrusion open at the restart. A process restart also empties the timeline, because the saved pictures are in memory.
+**Cost.** One more acknowledgement per intrusion open at the restart. A process restart also empties the timeline, because the saved pictures are in memory. So does a feed that starts over, such as a restarted replay server: its clock goes back, the saved pictures are another run's, and they are dropped.
 
 **Not chosen.** Re-attaching the old alarm to the first object of the same class that enters the zone: it saves one acknowledgement, and it can hand an acknowledged alarm to a different intruder.
 

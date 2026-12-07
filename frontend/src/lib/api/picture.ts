@@ -33,6 +33,7 @@ export type Picture = {
 export const pictureKeys = {
   all: ["picture"] as const,
   live: ["picture", "live"] as const,
+  saved: ["picture", "at"] as const, // every saved picture read so far
   at: (atMs: number | null) => ["picture", "at", atMs] as const,
 }
 
@@ -49,6 +50,8 @@ export function usePicture({ enabled }: { enabled: boolean }) {
 }
 
 // The saved picture at T. Final once read: a saved picture is never rewritten, and `staleTime: Infinity` keeps it.
+// One exception, handled by useEventStream: a backend restart or a feed that started over fills the same seconds
+// again, so the ones held here are read again.
 // Scrubbing keeps the last frame on screen until the next arrives. A failed read is silent: the review bar names it.
 export function useSnapshot(atMs: number | null) {
   return useQuery({
@@ -75,7 +78,8 @@ export type TimelineRange = { fromMs: number; toMs: number }
 
 // From the oldest saved picture, at most 15 minutes back, to the live picture. The `max`: after a feed gap the
 // saves reach back further than 15 minutes of clock. Null while there is nothing to scrub over: no clock, nothing
-// saved, a single save, or a clock behind the saves (a feed that started over).
+// saved, a single save, or a clock behind the saves (the first seconds after a feed reconnect, when its first lines
+// are late; a feed that started over drops its saves).
 export function timelineRange(live: Picture | undefined): TimelineRange | null {
   if (!live || live.at_ms === null || live.oldest_at_ms === null) return null
   const fromMs = Math.max(live.oldest_at_ms, live.at_ms - HISTORY_WINDOW_MS)

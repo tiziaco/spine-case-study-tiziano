@@ -265,6 +265,7 @@ export type Picture = {
 export const pictureKeys = {
   all: ["picture"] as const,
   live: ["picture", "live"] as const,
+  saved: ["picture", "at"] as const,   // every saved picture read so far
   at: (atMs: number | null) => ["picture", "at", atMs] as const,
 }
 
@@ -279,7 +280,8 @@ export function usePicture({ enabled }: { enabled: boolean }) {
   })
 }
 
-// The saved picture at T, read only in review (atMs !== null). Final once read (staleTime: Infinity).
+// The saved picture at T, read only in review (atMs !== null). Final once read (staleTime: Infinity), until a
+// reconnect or a feed that started over: useEventStream then marks the ones read so far to be read again.
 export function useSnapshot(atMs: number | null) {
   return useQuery({
     queryKey: pictureKeys.at(atMs),
@@ -370,6 +372,7 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
     let source: EventSource
     let reopen: ReturnType<typeof setTimeout> | undefined
     let lastAtMs: number | null | undefined
+    let lastClockMs: number | null = null   // the last picture clock seen
 
     const open = () => {
       source = new EventSource("/api/events")
@@ -377,7 +380,7 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
         setStatus("live")
         setFreshAt(Date.now())
         // Subscribed first, then re-read, so a reconnect always ends with a fresh picture.
-        queryClient.invalidateQueries({ queryKey: pictureKeys.live })
+        queryClient.invalidateQueries({ queryKey: pictureKeys.all })   // live, and the saved ones read so far
         queryClient.invalidateQueries({ queryKey: alarmKeys.all })
       }
       source.onerror = () => {
@@ -391,6 +394,13 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
         source.addEventListener(type, (e) => {
           const event = { type, data: JSON.parse((e as MessageEvent).data) } as ServerEvent
           applyEvent(queryClient, event)
+          if (event.type === "tracks" && event.data.at_ms !== null) {
+            // The clock went back: the feed started over, and the saved pictures read so far are another run's.
+            if (lastClockMs !== null && event.data.at_ms < lastClockMs) {
+              queryClient.invalidateQueries({ queryKey: pictureKeys.saved })
+            }
+            lastClockMs = event.data.at_ms
+          }
           if (event.type === "tracks" && event.data.at_ms !== lastAtMs) {   // changed, not greater (below)
             lastAtMs = event.data.at_ms
             setFreshAt(Date.now())                          // the picture clock moved: sensor data is flowing
@@ -501,7 +511,8 @@ const alarmed = useMemo(
 - **The range** is `timelineRange(live)`: from `max(oldest_at_ms, at_ms − 15 min)` to the live `at_ms`. After a
   backend restart it starts at the first save; after a feed gap 900 saves reach back further than 15 minutes, which
   is why the `max`. It is `null` (slider disabled) with no clock, nothing saved, a single save, or a clock behind the
-  saves (a feed that started over).
+  saves (the first seconds after a feed reconnect, when its first lines are late). A feed that started over drops its
+  saves, so the range starts again at the first new one.
 - **The thumb.** `TimelineBar` owns it while it moves. `T` is rounded to the second and sent 150 ms after the last
   move (a hand-written timer, cleared on unmount) or at once on release, so dragging doesn't fire a request per
   pixel and nearby positions share cache entries. A thumb released at the right end returns to live; "at the right

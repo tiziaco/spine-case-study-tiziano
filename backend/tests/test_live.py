@@ -367,6 +367,27 @@ def test_a_reconnect_into_a_second_already_saved_adds_no_save(live: LiveState, f
     assert live.saved_at(T0 + 2000) is live.picture  # saving goes on with the next new second
 
 
+def test_a_feed_that_starts_over_drops_the_saved_pictures(live: LiveState) -> None:
+    live.ingest(detection("n-1", ts=T0 + 60_000))
+    next_step(live)  # saves at 60 s and 61 s
+    live.stream_disconnected()
+    live.stream_connected()  # the replay server restarted: its recording plays again from the start
+    live.ingest(status(ts=T0))  # a minute behind the newest save
+    assert live.oldest_at_ms == T0 and live.saved_at(T0 + 61_000) is live.picture  # only this run's picture
+    next_step(live)
+    assert live.saved_at(T0 + 1000) is live.picture  # and saving goes on
+
+
+def test_a_reconnect_a_few_seconds_behind_keeps_the_saved_pictures(live: LiveState) -> None:
+    live.ingest(detection("n-1", ts=T0 + 2000))
+    live.ingest(status(ts=T0 + 2000 + TIMEOUT_MS))
+    before = live.picture  # at 12 s, one object
+    live.stream_disconnected()
+    live.stream_connected()
+    live.ingest(status(ts=T0 + 2000))  # a late line first: the clock starts the track timeout behind, no further
+    assert live.oldest_at_ms == T0 + 2000 and live.saved_at(T0 + 2000 + TIMEOUT_MS) is before
+
+
 # Sensor states
 
 

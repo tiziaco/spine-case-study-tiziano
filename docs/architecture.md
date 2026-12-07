@@ -39,7 +39,7 @@ Each stage is a pure function or a small class with no I/O, so it can be tested 
 
 | # | Stage | Responsibility | Handles |
 |---|---|---|---|
-| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock) from its first line, so one that sends nothing keeps the last picture. The clock starts again once two trusted sensors agree within 60 s, so one broken sensor clock cannot start it. The saved pictures are kept. When the picture starts fresh (a new connection's first line, or process start), every alarm still open closes as "interrupted" at its last seen time, never before it opened. Object ids never repeat, across restarts too. | — |
+| 1 | **Ingest** | Stream `GET /stream`, split lines, reconnect with backoff. Missed data while disconnected is gone; a new connection starts a fresh picture (tracks, keys, clock) from its first line, so one that sends nothing keeps the last picture. The clock starts again once two trusted sensors agree within 60 s, so one broken sensor clock cannot start it. The saved pictures are kept, unless the feed started over: a clock that restarts more than 10 s (the track timeout) behind the newest save, as after a restart of the replay server, drops them. When the picture starts fresh (a new connection's first line, or process start), every alarm still open closes as "interrupted" at its last seen time, never before it opened. Object ids never repeat, across restarts too. | — |
 | 2 | **Parse** | JSON decode; skip and count bad lines. Route `status` vs `detection`. | #1 |
 | 3 | **Validate / normalise** | Drop rows without a valid position; swap `lat`/`lon` back when that puts the point on site (within 10 km of the sensors' mean position); convert `ts` to integer ms. | #2, #3, #4 |
 | 4 | **Dedup** | Keep the first *valid* copy per `msg_id` (validation runs first). Bounded by a TTL. | #5 |
@@ -61,7 +61,7 @@ Replay speed therefore does not change the result.
 | Data | Where | Lifetime |
 |---|---|---|
 | Current tracks, objects, sensor health | memory | live |
-| Picture history | memory: one saved picture per second of picture clock (objects, sensor states) | last 900 pictures (15 min) |
+| Picture history | memory: one saved picture per second of picture clock (objects, sensor states) | last 900 pictures (15 min); dropped when the feed starts over |
 | Dedup / revision keys | memory | TTL: 5 min of picture time |
 | Alarms, acknowledgements | SQLite (WAL) | permanent |
 
@@ -147,7 +147,8 @@ UI state (live/review mode, scrubber position, the highlighted alarm or sensor, 
 ### Connection flow
 
 Load `/api/site` → open `/api/events` → once connected, load `/api/snapshot` and `/api/alarms`. Every reconnect
-repeats the read, so a dropped connection never leaves a stale map. A read that fails retries until it
+repeats the read, so a dropped connection never leaves a stale map. The saved pictures already read in review are read
+again too, on a reconnect and when the picture clock goes back (a feed that started over saves the same seconds again). A read that fails retries until it
 loads (5xx or network; backoff up to 30 s), because nothing else would read it again while the stream stays up. A backend that loses the *sensor* feed keeps
 the SSE stream up; the UI sees it as a picture clock that stops moving, and shows the stale banner. A sensor that stops sending is a separate case: the
 sensors pill turns amber, and its popover names the sensor, its state (silent or booting) and since when; it needs

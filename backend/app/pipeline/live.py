@@ -23,7 +23,8 @@ the line is processed. A clock start (process start, feed reconnect) makes every
 each sensor that was not, so the log follows what the pictures show.
 
 Each step ends by saving its picture. The last `pictures_kept` are kept, one per second, and a save is never
-rewritten: the picture at T is what the system knew at T. A feed reconnect keeps them; a new LiveState (a process
+rewritten: the picture at T is what the system knew at T. A feed reconnect keeps them, unless the feed started over
+(a clock more than the track timeout behind the newest save: a restarted replay server); a new LiveState (a process
 restart) starts with none.
 """
 
@@ -79,6 +80,7 @@ class LiveState:
         self._untrusted_clock_sensors = untrusted_clock_sensors
         self._clock_quorum = clock_quorum
         self._start_ts: dict[str, EpochMs] = {}  # before the clock starts: each trusted sensor's latest time
+        self._track_timeout_ms = track_timeout_ms
         self._cleaner = Cleaner(site_centre, self.counters)
         self._tracks = TrackStore(track_timeout_ms, self.counters)
         self._correlator = Correlator(
@@ -176,8 +178,9 @@ class LiveState:
         """A new connection starts a fresh picture, from its first line. What was sent while away is gone (the
         feed is live), the tracks it would have updated are stale, and the source may have restarted on another
         clock: a restarted replay server starts its recording over, and every message would look late or
-        duplicate. Until a line arrives the last picture stays: the replay server accepts connections after the
-        recording ends and closes them without data, and each retry must not wipe the map."""
+        duplicate (the saved pictures of the earlier run go when the clock starts: _start_clock). Until a line
+        arrives the last picture stays: the replay server accepts connections after the recording ends and closes
+        them without data, and each retry must not wipe the map."""
         self.connected = True
         self.connections += 1
         self._reset_pending = True
@@ -229,7 +232,16 @@ class LiveState:
                 self.now_ms = times[i + self._clock_quorum - 1]
                 self._sensor_changes += self._sensors.start(self.now_ms)
                 self._start_ts.clear()
+                self._drop_saves_of_an_earlier_run(self.now_ms)
                 return
+
+    def _drop_saves_of_an_earlier_run(self, now_ms: EpochMs) -> None:
+        """The clock started far behind the newest save: the feed started over (a restarted replay server plays its
+        recording again). Those saves are another run's, and ahead of the clock, so no step would save until the
+        clock passed them. A reconnect's first lines can be late, by less than the track timeout: those saves stay."""
+        newest = self._saved[-1].at_ms if self._saved else None
+        if newest is not None and newest - now_ms > self._track_timeout_ms:
+            self._saved.clear()
 
     def _step(self, at_ms: EpochMs) -> None:
         self._tracks.expire(at_ms)

@@ -29,7 +29,8 @@ export function applyEvent(queryClient: QueryClient, event: ServerEvent) {
 
 // Called once, in operator-screen.tsx. Opens /api/events when `enabled` (the site has loaded), writes events
 // into the cache, and re-reads the snapshot and the alarms on every (re)connect: subscribed first, then read, so
-// a reconnect always ends with a fresh picture and list.
+// a reconnect always ends with a fresh picture and list. The saved pictures already read are re-read too: a
+// restarted backend, or a feed that started over, saves the same seconds again with other objects.
 export function useEventStream({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<ConnectionStatus>("connecting")
@@ -42,13 +43,14 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
     let source: EventSource
     let reopen: ReturnType<typeof setTimeout> | undefined
     let lastAtMs: number | null | undefined // undefined: no `tracks` event yet
+    let lastClockMs: number | null = null // the last picture clock seen: a picture with no clock does not reset it
 
     const open = () => {
       source = new EventSource("/api/events")
       source.onopen = () => {
         setStatus("live")
         setFreshAt(Date.now())
-        queryClient.invalidateQueries({ queryKey: pictureKeys.live })
+        queryClient.invalidateQueries({ queryKey: pictureKeys.all }) // live, and the saved ones read so far
         queryClient.invalidateQueries({ queryKey: alarmKeys.all })
       }
       source.onerror = () => {
@@ -61,6 +63,14 @@ export function useEventStream({ enabled }: { enabled: boolean }) {
       source.addEventListener("tracks", (e) => {
         const data = JSON.parse((e as MessageEvent<string>).data) as Picture
         applyEvent(queryClient, { type: "tracks", data })
+        // The clock went back: the backend's sensor feed started over (a restarted replay plays the same seconds
+        // again) and dropped its saved pictures. The ones read here are the earlier run's.
+        if (data.at_ms !== null) {
+          if (lastClockMs !== null && data.at_ms < lastClockMs) {
+            queryClient.invalidateQueries({ queryKey: pictureKeys.saved })
+          }
+          lastClockMs = data.at_ms
+        }
         // "Changed", not "greater": the backend restarts its clock when its sensor feed reconnects.
         if (data.at_ms !== lastAtMs) {
           lastAtMs = data.at_ms

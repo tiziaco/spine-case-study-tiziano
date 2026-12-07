@@ -140,7 +140,7 @@ describe("useEventStream", () => {
 
     act(() => source.onopen?.())
     expect(result.current.status).toBe("live")
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: pictureKeys.live })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: pictureKeys.all })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: alarmKeys.all })
 
     act(() => source.emit("tracks", picture(2000, [drone])))
@@ -152,6 +152,29 @@ describe("useEventStream", () => {
     expect(result.current.status).toBe("reconnecting")
     act(() => source.onopen?.())
     expect(invalidate).toHaveBeenCalledTimes(4)
+  })
+
+  it("re-reads the saved pictures it holds when the picture clock goes back: the feed started over", () => {
+    client.setQueryData<Picture>(pictureKeys.live, picture(1000, []))
+    client.setQueryData<Picture>(pictureKeys.at(5000), picture(5000, [drone])) // read in review, kept for good
+    const stale = () => client.getQueryState(pictureKeys.at(5000))?.isInvalidated
+    renderHook(() => useEventStream({ enabled: true }), { wrapper })
+    const [source] = FakeEventSource.instances
+
+    act(() => source.emit("tracks", picture(8000, [])))
+    act(() => source.emit("tracks", picture(9000, [])))
+    expect(stale()).toBe(false) // the clock moving on changes no saved picture
+
+    act(() => source.emit("tracks", picture(1000, []))) // the same seconds again, from another run
+    expect(stale()).toBe(true)
+    expect(client.getQueryState(pictureKeys.live)?.isInvalidated).toBe(false) // the event itself is the live one
+  })
+
+  it("re-reads the saved pictures it holds on every open: the backend may have restarted", () => {
+    client.setQueryData<Picture>(pictureKeys.at(5000), picture(5000, [drone]))
+    renderHook(() => useEventStream({ enabled: true }), { wrapper })
+    act(() => FakeEventSource.instances[0].onopen?.())
+    expect(client.getQueryState(pictureKeys.at(5000))?.isInvalidated).toBe(true)
   })
 
   it("marks the picture fresh only when its clock moves", () => {

@@ -231,7 +231,8 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
 
 - **A new connection starts a fresh picture, from its first line.** `stream_connected()` marks a reset; the first
   line the connection delivers clears the tracks, the objects, the picture, the dedup and revision keys and the
-  picture clock (counters, the object id counter and the saved pictures stay). Every sensor is `ok` again once the
+  picture clock (counters, the object id counter and the saved pictures stay; a feed that started over drops the
+  saves, below). Every sensor is `ok` again once the
   clock restarts. The tracks are stale after a gap anyway, and the source may have restarted on another clock: a restarted
   replay server starts its recording over, and without the reset every message would look late or duplicate and
   the picture would freeze. Resetting on the first line, not on connect, keeps the last picture when a connection
@@ -248,6 +249,11 @@ Missed data while disconnected is gone (the feed is live). `live.stream_*` feeds
   reconnect can land in the second saved just before the drop (ingest retries after 1 s and lines lag 0.3–1.2 s),
   and the first save for a second is final, so `?at=` never changes its answer. `saved_at(T)` returns the save at
   or before `T`; `oldest_at_ms` is the oldest one's time.
+- **A feed that starts over drops the saves.** When the clock starts more than the track timeout (10 s) behind the
+  newest save, the feed is another run: a restarted replay server plays its recording from the start. Its saves
+  would be ahead of the clock, so no step would save until the clock passed them, and `?at=` would answer with the
+  earlier run's objects. `_start_clock` clears them. A clock a few seconds behind is an ordinary reconnect whose
+  first lines are late: those saves stay.
 - **A fresh picture closes the open alarms.** They close as `interrupted` at their last seen time (or their opened time
   if that is later), at process start and on a feed reconnect alike. Nothing is re-attached: if the intruder is still
   there, a new alarm opens 2–3 s after data returns, on a new object id. Object ids never repeat, across restarts too,
@@ -714,7 +720,8 @@ pytest + pytest-asyncio.
   message; booting and ok since the checking step; a sensor never heard; an unknown name (`unknown_sensor`);
   a `sensor` field that is not text.
 - **Constructed input**, for cases the recording does not contain: two intruders in one zone; one object in two
-  zones; a stay under 3 s; a return within 5 s and one after the close; an object lost inside a zone; an object that leaves
+  zones; a stay under 3 s; one detection alone, and a check with no new detection; a feed that starts over; a
+  return within 5 s and one after the close; an object lost inside a zone; an object that leaves
   and ends within 5 s (closes as `left`); a drone with no RF; the only sensor on an intruder going silent (silent at
   5 s, the object ends at 10 s, the alarm closes as `lost`); a restart with an alarm open. For sensor states: a hole
   in the whole feed (nobody turns silent while the clock is stopped; after an 8 s hole every sensor is silent for one

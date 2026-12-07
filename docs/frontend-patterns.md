@@ -617,8 +617,9 @@ Alarms are a work queue (`components/alarms/`):
   entered time, duration to the live picture clock, the seen-by chips, then a 44 px *Acknowledge*, a 44 px *Replay*
   and a 44 px *Show on map* icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
   misclicks. A closed Next up shows its close reason and time, and its duration stops at the close. No shortcut.
-  The queue keys the card by alarm, and a new card ignores *Acknowledge* for `ARM_MS` (500 ms, wall clock: it is
-  about the hand, not the picture), so the second click of a double-click cannot acknowledge the next alarm unseen.
+  The queue keys the card by alarm. `useAcknowledge` ignores a click with `detail > 1` (the click count; 0 from the
+  keyboard), so the second click of a double-click cannot acknowledge the alarm that slid into place, unseen: the next
+  card, or the next row under *Ack*. A single click is never dropped.
 - **Waiting**: the other unacknowledged ones, oldest first, each with *Ack*. **In hand**: acknowledged and open,
   with who acknowledged. **Closed**: acknowledged and closed, newest first, folded in a shadcn Collapsible. A closed
   and acknowledged alarm leaves after 15 minutes of picture clock (`visibleAlarms`, the same rule as `GET

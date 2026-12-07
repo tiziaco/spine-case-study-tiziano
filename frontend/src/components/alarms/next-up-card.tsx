@@ -1,5 +1,4 @@
 import { LocateFixed } from "lucide-react"
-import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -29,13 +28,9 @@ type NextUpCardProps = {
   detecting: readonly string[] | null // who sees it now (live); null in review
 }
 
-// How long a new card ignores Acknowledge: the second click of a double-click on the previous card's button must not
-// acknowledge the alarm that has just taken its place, unseen. Wall clock on purpose: it is about the hand, not the
-// picture.
-export const ARM_MS = 500
-
 // The one alarm to act on now, large. The queue keys it by alarm, so a new alarm is a new card. The card itself is not clickable: an Acknowledge button inside a clickable
 // card invites misclicks. A closed alarm's duration stops at its close, and its close reason replaces "unacknowledged".
+// The second click of a double-click on Acknowledge is ignored (useAcknowledge): the next alarm takes this place.
 export function NextUpCard({
   alarm,
   label,
@@ -52,11 +47,6 @@ export function NextUpCard({
 }: NextUpCardProps) {
   const { acknowledge, isPending } = useAcknowledge(alarm)
   const highlightHandlers = useHighlightWhileActive(alarm.id, onHighlight)
-  const [armed, setArmed] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setArmed(true), ARM_MS)
-    return () => clearTimeout(timer)
-  }, [])
   const time = (ms: number) => formatSiteTime(ms, timeZone)
   const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms
   return (
@@ -94,7 +84,7 @@ export function NextUpCard({
         <Button
           className="h-11 flex-1 bg-alarm text-base font-semibold text-on-alarm hover:bg-alarm/85"
           disabled={isPending}
-          onClick={() => armed && acknowledge()}
+          onClick={acknowledge}
         >
           {messages.alarms.acknowledge}
         </Button>

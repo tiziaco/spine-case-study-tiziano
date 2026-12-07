@@ -1,11 +1,10 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import type { ComponentProps } from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
-import { ARM_MS } from "@/components/alarms/next-up-card"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 import { OPERATOR } from "@/lib/operator"
@@ -162,14 +161,11 @@ describe("OperatorScreen", () => {
   const ringed = () => document.querySelectorAll('[data-highlighted="true"]')
 
   describe("replay", () => {
-    afterEach(() => vi.useRealTimers())
     // The recording's second alarm, on the other object, 200 s later.
     const second: Alarm = { ...first, id: "a3f9c2e1-a2", object_id: other.id, opened_at_ms: s(331), closed_at_ms: s(353) }
 
     it("replays the Next up alarm from 3 s before it opened", () => {
-      vi.useFakeTimers() // the card takes Acknowledge once armed
       liveScreen(frame(s(128), [drone]), [first])
-      act(() => vi.advanceTimersByTime(ARM_MS))
       fireEvent.click(replayButton(1))
       expect(useSnapshot).toHaveBeenLastCalledWith(s(128))
       expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(1))

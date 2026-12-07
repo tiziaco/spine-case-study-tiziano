@@ -91,6 +91,22 @@ it("puts the oldest unacknowledged alarm in the card and the rest under Waiting"
   expect(within(waiting).getByRole("button", { name: messages.alarms.ack })).toBeInTheDocument()
 })
 
+// A double-click on a row's Ack: the first click acknowledges it, the row moves to In hand and the next one slides
+// up under the pointer. The second click (click count 2) must not acknowledge that one unseen.
+it("acknowledges from a row's Ack on a single click, and ignores the second click of a double-click", () => {
+  const mutate = vi.fn()
+  vi.mocked(useAcknowledgeAlarm).mockReturnValue({ mutate, isPending: false } as unknown as ReturnType<
+    typeof useAcknowledgeAlarm
+  >)
+  show(all)
+  const rowAck = within(section(messages.alarms.waiting(1))).getByRole("button", { name: messages.alarms.ack })
+  fireEvent.click(rowAck, { detail: 2 })
+  expect(mutate).not.toHaveBeenCalled()
+  fireEvent.click(rowAck, { detail: 1 })
+  expect(mutate).toHaveBeenCalledTimes(1)
+  expect(mutate.mock.calls[0][0]).toEqual({ alarmId: "u2", operator: expect.any(String) })
+})
+
 it("lists acknowledged open alarms under In hand, without an Ack button", () => {
   show(all)
   const inHand = section(messages.alarms.inHand(1))

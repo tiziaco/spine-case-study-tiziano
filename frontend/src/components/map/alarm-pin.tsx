@@ -3,7 +3,7 @@ import { Marker, Tooltip } from "react-leaflet"
 
 import type { AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
-import { useHighlightWhileActive } from "@/lib/highlight"
+import { type HighlightReport, useHighlightWhileActive } from "@/lib/highlight"
 import { alarmPinIcon } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
 import { formatDuration } from "@/lib/time"
@@ -15,7 +15,7 @@ type AlarmPinProps = {
   ring: boolean // its row is highlighted
   showLabel: boolean // the Next up alarm, or the highlighted one
   atMs: number | null // the clock of the picture on screen
-  onHighlight: (alarmId: string | null) => void
+  onHighlight: HighlightReport
 }
 
 // An alarmed object, drawn above the others. Hovering it highlights its row. Its label ("person 10 s") stays above

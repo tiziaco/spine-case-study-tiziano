@@ -7,18 +7,31 @@ export type Highlight = { kind: "alarm" | "sensor"; id: string } | null
 // Review state: the replayed time, and the alarm it came from (null when review was entered by dragging).
 export type Review = { atMs: number; alarmId: string | null }
 
+// What an element says about itself: `id` is pointed at (true) or no longer (false). The id comes with the release,
+// so the screen clears only its own highlight (nextHighlight).
+export type HighlightReport = (id: string, active: boolean) => void
+
 export type HighlightHandlers = {
   onMouseEnter: () => void
   onMouseLeave: () => void
-  onFocus: () => void
+  onFocus: (event: { target: EventTarget }) => void
   onBlur: () => void
 }
 
-// Highlights `id` while the element is hovered or focused, and says so again when `id` changes under the pointer
-// (the next alarm takes the card). Clears it when the element goes away while pointed at: an element that unmounts
-// gets no mouseleave or blur, and the highlight would stick (a popover closed with Escape, a pin whose object left).
-// The handlers are stable, so a map marker does not rebind its events every second.
-export function useHighlightWhileActive(id: string, onHighlight: (id: string | null) => void): HighlightHandlers {
+// The screen's highlight after a report. A release clears it only while it is still the released one: leaving pin A
+// must not clear row B, which took the highlight meanwhile.
+export function nextHighlight(prev: Highlight, reported: NonNullable<Highlight>, active: boolean): Highlight {
+  if (active) return reported
+  return prev?.kind === reported.kind && prev.id === reported.id ? null : prev
+}
+
+// Highlights `id` while the element is hovered or has keyboard focus, and says so again when `id` changes under the
+// pointer (the next alarm takes the card). Keyboard focus only (:focus-visible): the focus a mouse click leaves on a
+// button (Chrome, not Safari) would keep the highlight after the pointer has gone. Releases it when the element goes
+// away while pointed at: an element that unmounts gets no mouseleave or blur, and the highlight would stick (a popover
+// closed with Escape, a pin whose object left). The handlers are stable, so a map marker does not rebind its events
+// every second.
+export function useHighlightWhileActive(id: string, onHighlight: HighlightReport): HighlightHandlers {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   const active = hovered || focused
@@ -29,14 +42,14 @@ export function useHighlightWhileActive(id: string, onHighlight: (id: string | n
   })
   useEffect(() => {
     if (!active) return
-    report.current(id)
-    return () => report.current(null)
+    report.current(id, true)
+    return () => report.current(id, false)
   }, [active, id])
   return useMemo(
     () => ({
       onMouseEnter: () => setHovered(true),
       onMouseLeave: () => setHovered(false),
-      onFocus: () => setFocused(true),
+      onFocus: ({ target }) => setFocused(target instanceof Element && target.matches(":focus-visible")),
       onBlur: () => setFocused(false),
     }),
     [],

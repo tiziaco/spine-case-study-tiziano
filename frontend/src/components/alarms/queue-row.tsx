@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button"
 import type { Alarm } from "@/lib/api/alarms"
-import { useHighlightWhileActive } from "@/lib/highlight"
+import { type HighlightReport, useHighlightWhileActive } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
@@ -16,7 +16,7 @@ type QueueRowProps = {
   timeZone: string
   atMs: number | null // the live picture clock
   highlighted: boolean
-  onHighlight: (alarmId: string | null) => void
+  onHighlight: HighlightReport
   group: "waiting" | "inHand" | "closed"
   replayStartMs: number | null // null: opened before the timeline's left end
   replaying: boolean // this alarm is the one being replayed

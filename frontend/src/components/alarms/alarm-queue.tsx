@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { type Alarm, type AlarmLabels, type QueueGroups, replayStart } from "@/lib/api/alarms"
 import type { TimelineRange } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
+import type { HighlightReport } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 
 import { NextUpCard } from "./next-up-card"
@@ -17,7 +18,7 @@ type AlarmQueueProps = {
   atMs: number | null // the live picture clock: durations
   labels: AlarmLabels
   highlightedAlarmId: string | null // the focused alarm: hovered, else the replayed one
-  onHighlight: (alarmId: string | null) => void
+  onHighlight: HighlightReport
   onShowOnMap: (alarm: Alarm) => void
   range: TimelineRange | null // the timeline's: where each alarm's replay can start
   replayingAlarmId: string | null

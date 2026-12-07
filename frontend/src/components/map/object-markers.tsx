@@ -2,6 +2,7 @@ import { Marker, Tooltip } from "react-leaflet"
 
 import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
+import type { HighlightReport } from "@/lib/highlight"
 import { focusedObjectIcon, objectIcon } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
 
@@ -16,7 +17,7 @@ type ObjectMarkersProps = {
   focusedObjectId: string | null // the object of the focused alarm, in the picture on screen
   focusedLabel: number | null // the focused alarm's number
   atMs: number | null // the clock of the picture on screen
-  onHighlight: (alarmId: string | null) => void
+  onHighlight: HighlightReport
 }
 
 // Keyed by id: a new position moves the existing marker (setLatLng) instead of remounting it.

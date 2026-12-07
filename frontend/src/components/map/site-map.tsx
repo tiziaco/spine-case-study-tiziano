@@ -7,7 +7,7 @@ import { MapContainer, ScaleControl } from "react-leaflet"
 import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
-import type { Highlight } from "@/lib/highlight"
+import type { HighlightReport } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
 
 import { type MapFocusRequest, MapFocus } from "./map-focus"
@@ -30,7 +30,7 @@ type SiteMapProps = {
   focusedAlarmId: string | null // the hovered alarm, else the replayed one
   focusedObject: PictureObject | null // the focused alarm's object, in the picture on screen
   highlightedSensorId: string | null // the sensor whose popover row is hovered
-  onHighlight: (highlight: Highlight) => void // a pin is hovered
+  onHighlight: HighlightReport // an alarm pin is hovered
   focus: MapFocusRequest | null // Show on map
 }
 
@@ -80,7 +80,7 @@ export function SiteMap({
           focusedObjectId={focusedObject?.id ?? null}
           focusedLabel={focusedAlarmId === null ? null : (labels.get(focusedAlarmId) ?? null)}
           atMs={atMs}
-          onHighlight={(id) => onHighlight(id === null ? null : { kind: "alarm", id })}
+          onHighlight={onHighlight}
         />
         <MapFocus focus={focus} />
       </MapContainer>

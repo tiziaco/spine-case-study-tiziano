@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest"
 import type { SensorHealth } from "@/lib/api/picture"
 import { messages } from "@/lib/messages"
 import { formatDuration, formatSiteTime } from "@/lib/time"
+import { keyboardFocus } from "@/test/keyboard-focus"
 
 import { SensorStatus } from "./sensor-status"
 
@@ -49,19 +50,23 @@ it("lists every sensor on click, problems first, with since when and how long", 
   expect(items[2]).not.toHaveTextContent("since")
 })
 
-it("highlights a sensor while its row is hovered or focused", async () => {
+it("highlights a sensor while its row is hovered or has keyboard focus", async () => {
   const onHighlight = vi.fn()
   show({ rows: someDown, onHighlight })
   open()
   const row = within(await screen.findByRole("list")).getAllByRole("listitem")[0]
   fireEvent.mouseEnter(row)
-  expect(onHighlight).toHaveBeenLastCalledWith("tower-e")
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", true)
   fireEvent.mouseLeave(row)
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
-  fireEvent.focus(row)
-  expect(onHighlight).toHaveBeenLastCalledWith("tower-e")
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", false)
+  onHighlight.mockClear()
+  fireEvent.focus(row) // the focus a click leaves: not highlighted
+  expect(onHighlight).not.toHaveBeenCalled()
   fireEvent.blur(row)
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  keyboardFocus(row)
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", true)
+  fireEvent.blur(row)
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", false)
 })
 
 it("shows no count with no live picture", () => {
@@ -82,10 +87,10 @@ it("clears the highlight when the list closes under the pointer", async () => {
   show({ rows: someDown, onHighlight })
   open()
   fireEvent.mouseEnter(within(await screen.findByRole("list")).getAllByRole("listitem")[0])
-  expect(onHighlight).toHaveBeenLastCalledWith("tower-e")
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", true)
   fireEvent.keyDown(screen.getByRole("list"), { key: "Escape" })
   await waitFor(() => expect(screen.queryByRole("list")).not.toBeInTheDocument())
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e", false)
 })
 
 it("stays amber while hovered, open, and in the dark theme", () => {

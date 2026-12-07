@@ -133,16 +133,16 @@ it("highlights the row from the pin", () => {
   pinned({ onHighlight })
   const [dronePin] = screen.getAllByTestId("marker")
   fireEvent.mouseEnter(dronePin)
-  expect(onHighlight).toHaveBeenLastCalledWith("a4")
+  expect(onHighlight).toHaveBeenLastCalledWith("a4", true)
   fireEvent.mouseLeave(dronePin)
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  expect(onHighlight).toHaveBeenLastCalledWith("a4", false)
 })
 
 it("clears the highlight when a hovered pin goes away", () => {
   const onHighlight = vi.fn()
   const { rerender } = pinned({ onHighlight })
   fireEvent.mouseEnter(screen.getAllByTestId("marker")[0])
-  expect(onHighlight).toHaveBeenLastCalledWith("a4")
+  expect(onHighlight).toHaveBeenLastCalledWith("a4", true)
   rerender(
     <ObjectMarkers
       objects={[person]}
@@ -156,7 +156,7 @@ it("clears the highlight when a hovered pin goes away", () => {
       onHighlight={onHighlight}
     />,
   )
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  expect(onHighlight).toHaveBeenLastCalledWith("a4", false)
 })
 
 it("rings and labels the focused object before its alarm opens, and never fades it", () => {

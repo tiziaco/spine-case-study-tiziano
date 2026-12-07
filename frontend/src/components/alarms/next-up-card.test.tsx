@@ -6,6 +6,7 @@ import { type Alarm, useAcknowledgeAlarm } from "@/lib/api/alarms"
 import { messages } from "@/lib/messages"
 import { OPERATOR } from "@/lib/operator"
 import { formatSiteTime } from "@/lib/time"
+import { keyboardFocus } from "@/test/keyboard-focus"
 
 import { NextUpCard } from "./next-up-card"
 
@@ -91,18 +92,22 @@ it("shows the alarm on the map from its own button", () => {
   expect(mutate).not.toHaveBeenCalled()
 })
 
-it("highlights its pin while hovered or focused", () => {
+it("highlights its pin while hovered or with keyboard focus", () => {
   const onHighlight = vi.fn()
   show({ onHighlight })
   const card = screen.getByRole("article")
   fireEvent.mouseEnter(card)
-  expect(onHighlight).toHaveBeenLastCalledWith(open.id)
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id, true)
   fireEvent.mouseLeave(card)
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
-  fireEvent.focus(screen.getByRole("button", { name: messages.alarms.acknowledge }))
-  expect(onHighlight).toHaveBeenLastCalledWith(open.id)
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id, false)
+  onHighlight.mockClear()
+  fireEvent.focus(screen.getByRole("button", { name: messages.alarms.acknowledge })) // left by a click: not highlighted
+  expect(onHighlight).not.toHaveBeenCalled()
   fireEvent.blur(screen.getByRole("button", { name: messages.alarms.acknowledge }))
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  keyboardFocus(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id, true)
+  fireEvent.blur(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id, false)
 })
 
 it("shows a closed, unacknowledged alarm's reason and time, not a running duration", () => {

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { SensorHealth } from "@/lib/api/picture"
-import { useHighlightWhileActive } from "@/lib/highlight"
+import { type HighlightReport, useHighlightWhileActive } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
@@ -11,7 +11,7 @@ type SensorStatusProps = {
   atMs: number | null // the live picture clock
   timeZone: string | null // null until the site has loaded (then there are no rows either)
   stale: boolean // the connection banner shows: the states are out of date
-  onHighlight: (sensorId: string | null) => void // a row is hovered or focused: mark the sensor on the map
+  onHighlight: HighlightReport // a row is hovered or focused: mark the sensor on the map
 }
 
 // The sensors pill, always on the live picture. Grey while every sensor is ok, amber while one is booting or silent;
@@ -58,7 +58,7 @@ type SensorRowProps = {
   row: SensorHealth
   time: (ms: number) => string
   atMs: number | null
-  onHighlight: (sensorId: string | null) => void
+  onHighlight: HighlightReport
 }
 
 // One sensor. Hovered or focused, it marks the sensor on the map, and clears that when the list closes under it.

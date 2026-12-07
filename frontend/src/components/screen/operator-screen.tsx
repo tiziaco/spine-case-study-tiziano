@@ -33,7 +33,7 @@ import {
   useSnapshot,
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
-import { focusedAlarmId, type Highlight, type Review } from "@/lib/highlight"
+import { focusedAlarmId, type Highlight, type HighlightReport, nextHighlight, type Review } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 
 // One constant each, so an empty picture or list is not a new array every render.
@@ -71,6 +71,11 @@ export function OperatorScreen() {
     [alarms.data, reviewAtMs, shown?.at_ms],
   )
   const [highlight, setHighlight] = useState<Highlight>(null)
+  // Rows, the card, pins and popover rows report themselves; a release clears only its own highlight.
+  const reportHighlight =
+    (kind: "alarm" | "sensor"): HighlightReport =>
+    (id, active) =>
+      setHighlight((prev) => nextHighlight(prev, { kind, id }, active))
   // The alarm the map follows (hover wins over the replay), and its object in the picture on screen (D15).
   const focusedId = focusedAlarmId(highlight, review)
   const focusedObject = objectOf(alarms.data?.find((a) => a.id === focusedId), shown)
@@ -104,7 +109,7 @@ export function OperatorScreen() {
             atMs={live.data?.at_ms ?? null}
             timeZone={timeZone}
             stale={problem !== null}
-            onHighlight={(id) => setHighlight(id === null ? null : { kind: "sensor", id })}
+            onHighlight={reportHighlight("sensor")}
           />
         }
       />
@@ -116,7 +121,7 @@ export function OperatorScreen() {
             atMs={live.data?.at_ms ?? null}
             labels={labels}
             highlightedAlarmId={focusedId} // the ring follows the focused alarm
-            onHighlight={(id) => setHighlight(id === null ? null : { kind: "alarm", id })}
+            onHighlight={reportHighlight("alarm")}
             onShowOnMap={showOnMap}
             range={range}
             replayingAlarmId={review?.alarmId ?? null}
@@ -147,7 +152,7 @@ export function OperatorScreen() {
                 focusedAlarmId={focusedId}
                 focusedObject={focusedObject}
                 highlightedSensorId={highlight?.kind === "sensor" ? highlight.id : null}
-                onHighlight={setHighlight}
+                onHighlight={reportHighlight("alarm")}
                 focus={focus}
               />
             )}

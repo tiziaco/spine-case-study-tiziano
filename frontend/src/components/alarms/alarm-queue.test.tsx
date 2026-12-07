@@ -142,9 +142,9 @@ it("marks the highlighted row, and highlights from a row", () => {
   expect(row).toHaveAttribute("data-highlighted", "true")
   expect(screen.getByRole("article")).toHaveAttribute("data-highlighted", "false")
   fireEvent.mouseEnter(row)
-  expect(onHighlight).toHaveBeenLastCalledWith("u2")
+  expect(onHighlight).toHaveBeenLastCalledWith("u2", true)
   fireEvent.mouseLeave(row)
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  expect(onHighlight).toHaveBeenLastCalledWith("u2", false)
 })
 
 it("shows a zone missing from the site by its id", () => {
@@ -156,7 +156,7 @@ it("clears the highlight when the hovered card's alarm is acknowledged and anoth
   const onHighlight = vi.fn()
   const { rerender } = show([u1, u2], { onHighlight })
   fireEvent.mouseEnter(screen.getByRole("article"))
-  expect(onHighlight).toHaveBeenLastCalledWith("u1")
+  expect(onHighlight).toHaveBeenLastCalledWith("u1", true)
   const acked = { ...u1, ack } // u1 acknowledged: it is closed, so it goes to Closed; u2 takes the card
   rerender(
     <AlarmQueue
@@ -174,7 +174,7 @@ it("clears the highlight when the hovered card's alarm is acknowledged and anoth
     />,
   )
   expect(screen.getByRole("article")).toHaveTextContent("Restricted core")
-  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  expect(onHighlight).toHaveBeenLastCalledWith("u1", false)
 })
 
 it("keeps its Ack button red in every state of the outline button", () => {

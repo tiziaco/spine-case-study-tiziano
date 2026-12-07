@@ -12,9 +12,19 @@ export const zoneStyle: PathOptions = { className: "map-zone", weight: 1.5 }
 
 export const bufferStyle: PathOptions = { className: "map-buffer", weight: 1, dashArray: "6 4" }
 
+// From a sensor to the focused alarm's object while the sensor detects it: thin, dashed, neutral. Decorative: never
+// takes the pointer from the zones under it.
+export const sensorLineStyle: PathOptions = {
+  className: "map-sensor-line",
+  weight: 1.5,
+  dashArray: "5 4",
+  interactive: false,
+}
+
 export const sensorRadius = 5
 
-// Booting: amber outline. Silent: amber and dashed. Highlighted (its popover row is hovered): a thicker outline.
+// Booting: amber outline. Silent: amber and dashed. Highlighted (its popover row is hovered, or it has a line to the
+// focused object): a thicker outline.
 export function sensorStyle(state: SensorHealth["state"], highlighted: boolean): PathOptions {
   return {
     className: `map-sensor map-sensor--${state}${highlighted ? " map-sensor--highlighted" : ""}`,

@@ -33,7 +33,7 @@ it.each([
   ["with no entry", []],
   ["that is ok", [{ sensor: "tower-e", state: "ok" as const, since_ms: 0 }]],
 ])("draws a sensor %s as ok, labelled with its id", (_name, states) => {
-  render(<SensorMarkers sensors={[towerE]} states={states} highlightedId={null} />)
+  render(<SensorMarkers sensors={[towerE]} states={states} highlightedIds={[]} />)
   const marker = screen.getByTestId("marker")
   expect(marker.dataset.class?.split(" ")).toEqual(["map-sensor", "map-sensor--ok"])
   expect(marker).toHaveAttribute("data-dash", "")
@@ -41,7 +41,7 @@ it.each([
 })
 
 it("draws a booting sensor in the booting look, and says so", () => {
-  render(<SensorMarkers sensors={[rf2]} states={[{ sensor: "rf-2", state: "booting", since_ms: 0 }]} highlightedId={null} />)
+  render(<SensorMarkers sensors={[rf2]} states={[{ sensor: "rf-2", state: "booting", since_ms: 0 }]} highlightedIds={[]} />)
   const marker = screen.getByTestId("marker")
   expect(marker.dataset.class).toContain("map-sensor--booting")
   expect(marker).toHaveAttribute("data-dash", "")
@@ -50,7 +50,7 @@ it("draws a booting sensor in the booting look, and says so", () => {
 
 it("draws a silent sensor dashed, and says so", () => {
   render(
-    <SensorMarkers sensors={[towerE, rf2]} states={[{ sensor: "tower-e", state: "silent", since_ms: 0 }]} highlightedId={null} />,
+    <SensorMarkers sensors={[towerE, rf2]} states={[{ sensor: "tower-e", state: "silent", since_ms: 0 }]} highlightedIds={[]} />,
   )
   const [silent, ok] = screen.getAllByTestId("marker")
   expect(silent.dataset.class).toContain("map-sensor--silent")
@@ -59,10 +59,18 @@ it("draws a silent sensor dashed, and says so", () => {
   expect(ok.dataset.class).toContain("map-sensor--ok")
 })
 
-it("marks the highlighted sensor", () => {
-  render(<SensorMarkers sensors={[towerE, rf2]} states={[]} highlightedId="tower-e" />)
-  const [highlighted, other] = screen.getAllByTestId("marker")
-  expect(highlighted.dataset.class).toContain("map-sensor--highlighted")
+it("marks every highlighted sensor", () => {
+  const rf1: Sensor = { ...rf2, id: "rf-1", name: "RF 1" }
+  render(
+    <SensorMarkers
+      sensors={[towerE, rf1, rf2]}
+      states={[{ sensor: "rf-1", state: "booting", since_ms: 0 }]}
+      highlightedIds={["tower-e", "rf-1"]}
+    />,
+  )
+  const [tower, booting, other] = screen.getAllByTestId("marker")
+  expect(tower.dataset.class).toContain("map-sensor--highlighted")
+  expect(booting.dataset.class?.split(" ")).toEqual(["map-sensor", "map-sensor--booting", "map-sensor--highlighted"])
   expect(other.dataset.class).not.toContain("map-sensor--highlighted")
 })
 
@@ -70,15 +78,15 @@ it("marks the highlighted sensor", () => {
 // dash when a sensor recovers.
 it("creates the marker again when its state or highlight changes, and only then", () => {
   const silentStates = [{ sensor: "tower-e", state: "silent" as const, since_ms: 0 }]
-  const { rerender } = render(<SensorMarkers sensors={[towerE]} states={silentStates} highlightedId={null} />)
+  const { rerender } = render(<SensorMarkers sensors={[towerE]} states={silentStates} highlightedIds={[]} />)
   const mount = () => screen.getByTestId("marker").dataset.mount
   const first = mount()
-  rerender(<SensorMarkers sensors={[towerE]} states={[...silentStates]} highlightedId={null} />)
+  rerender(<SensorMarkers sensors={[towerE]} states={[...silentStates]} highlightedIds={[]} />)
   expect(mount()).toBe(first)
-  rerender(<SensorMarkers sensors={[towerE]} states={[{ ...silentStates[0], state: "ok" }]} highlightedId={null} />)
+  rerender(<SensorMarkers sensors={[towerE]} states={[{ ...silentStates[0], state: "ok" }]} highlightedIds={[]} />)
   const second = mount()
   expect(second).not.toBe(first)
   expect(screen.getByTestId("marker")).toHaveAttribute("data-dash", "")
-  rerender(<SensorMarkers sensors={[towerE]} states={[{ ...silentStates[0], state: "ok" }]} highlightedId="tower-e" />)
+  rerender(<SensorMarkers sensors={[towerE]} states={[{ ...silentStates[0], state: "ok" }]} highlightedIds={["tower-e"]} />)
   expect(mount()).not.toBe(second)
 })

@@ -194,6 +194,10 @@
   fill-opacity: 0.04;
 }
 
+.site-map .map-sensor-line {
+  stroke: var(--fg-muted);
+}
+
 .site-map .map-sensor {
   stroke: var(--fg-muted);
   fill: var(--map);

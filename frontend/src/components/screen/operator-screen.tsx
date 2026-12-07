@@ -71,6 +71,9 @@ export function OperatorScreen() {
     [alarms.data, reviewAtMs, shown?.at_ms],
   )
   const [highlight, setHighlight] = useState<Highlight>(null)
+  // The alarm the map follows (hover wins over the replay), and its object in the picture on screen (D15).
+  const focusedId = focusedAlarmId(highlight, review)
+  const focusedObject = objectOf(alarms.data?.find((a) => a.id === focusedId), shown)
   // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.
   const labels = useAlarmLabels(alarms.data)
   const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)
@@ -112,7 +115,7 @@ export function OperatorScreen() {
             site={site.data}
             atMs={live.data?.at_ms ?? null}
             labels={labels}
-            highlightedAlarmId={focusedAlarmId(highlight, review)} // the ring follows the focused alarm
+            highlightedAlarmId={focusedId} // the ring follows the focused alarm
             onHighlight={(id) => setHighlight(id === null ? null : { kind: "alarm", id })}
             onShowOnMap={showOnMap}
             range={range}
@@ -141,7 +144,9 @@ export function OperatorScreen() {
                 nextAlarmId={groups?.next?.id ?? null}
                 atMs={shown?.at_ms ?? null}
                 sensorStates={shown?.sensors ?? NO_SENSORS}
-                highlight={highlight}
+                focusedAlarmId={focusedId}
+                focusedObject={focusedObject}
+                highlightedSensorId={highlight?.kind === "sensor" ? highlight.id : null}
                 onHighlight={setHighlight}
                 focus={focus}
               />

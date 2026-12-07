@@ -1,13 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import type { ComponentProps } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
 import { ARM_MS } from "@/components/alarms/next-up-card"
-import type { MapFocusRequest } from "@/components/map/map-focus"
 import { type Site, useSite } from "@/lib/api/site"
-import type { Highlight } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 import { OPERATOR } from "@/lib/operator"
 
@@ -43,38 +42,37 @@ vi.mock("@/components/timeline/timeline-bar", () => ({
     </>
   ),
 }))
-// Leaflet needs a real browser layout; the screen test only checks what the map is given.
-vi.mock("@/components/map/site-map", () => ({
-  SiteMap: ({
-    site,
-    objects,
-    alarmed,
-    sensorStates,
-    highlight,
-    focus,
-  }: {
-    site: Site
-    objects: PictureObject[]
-    alarmed: Map<string, unknown>
-    sensorStates: SensorHealth[]
-    highlight: Highlight
-    focus: MapFocusRequest | null
-  }) => (
-    <div data-testid="site-map">
-      {site.timezone} · {objects.length} objects · {alarmed.size} alarmed
-      <span data-testid="map-highlight">{highlight ? `${highlight.kind}:${highlight.id}` : ""}</span>
-      <span data-testid="map-focus">{focus ? `${focus.lat},${focus.lon}` : ""}</span>
-      <span data-testid="map-sensors">
-        {sensorStates
-          .filter((x) => x.state !== "ok")
-          .map((x) => `${x.sensor} ${x.state}`)
-          .join(", ")}
-      </span>
-    </div>
-  ),
-}))
+// The real map, in jsdom's SVG: the sensor lines and rings are read from the paths Leaflet draws. Around it, the
+// props the other tests read.
+vi.mock("@/components/map/site-map", async (original) => {
+  const { SiteMap: RealSiteMap } = await original<typeof import("@/components/map/site-map")>()
+  return {
+    SiteMap: (props: ComponentProps<typeof RealSiteMap>) => (
+      <div data-testid="site-map">
+        {props.site.timezone} · {props.objects.length} objects · {props.alarmed.size} alarmed
+        <span data-testid="map-highlight">{props.focusedAlarmId ?? ""}</span>
+        <span data-testid="map-focus">{props.focus ? `${props.focus.lat},${props.focus.lon}` : ""}</span>
+        <span data-testid="map-sensors">
+          {props.sensorStates
+            .filter((x) => x.state !== "ok")
+            .map((x) => `${x.sensor} ${x.state}`)
+            .join(", ")}
+        </span>
+        <RealSiteMap {...props} />
+      </div>
+    ),
+  }
+})
 
-const site: Site = { timezone: "Europe/Berlin", zones: [], sensors: [] }
+const site: Site = {
+  timezone: "Europe/Berlin",
+  zones: [],
+  sensors: [
+    { id: "rf-1", kind: "rf", name: "RF 1", lat: 48.305, lon: 11.905 },
+    { id: "rf-2", kind: "rf", name: "RF 2", lat: 48.31, lon: 11.91 },
+    { id: "tower-e", kind: "camera", name: "Tower E", lat: 48.3116, lon: 11.9242 },
+  ],
+}
 const picture = (at_ms: number | null, objects: PictureObject[]): Picture => ({
   at_ms,
   oldest_at_ms: null,
@@ -131,6 +129,9 @@ function mockPicture(state: Partial<ReturnType<typeof usePicture>>) {
 
 describe("OperatorScreen", () => {
   beforeEach(() => {
+    // jsdom lays nothing out: the map's container needs a size, or Leaflet's scale bar reads NaN.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
     mockSite({ isPending: true })
     mockStream("connecting")
     mockPicture({})
@@ -215,6 +216,74 @@ describe("OperatorScreen", () => {
       expect(pressedReplays()).toEqual([replayButton(2)])
       const rows = screen.getAllByRole("listitem")
       expect(rows.filter((row) => row.dataset.highlighted === "true").map((row) => row.dataset.alarm)).toEqual([second.id])
+    })
+  })
+
+  // D14–D17: lines from the sensors detecting the focused alarm's object, in the picture on screen, and rings on them.
+  describe("sensor lines", () => {
+    const second: Alarm = { ...first, id: "a3f9c2e1-a2", object_id: other.id, opened_at_ms: s(331), closed_at_ms: s(353) }
+    const seenBy = (object: PictureObject, ...fresh: string[]): PictureObject => ({ ...object, fresh_sensors: fresh })
+    const lines = () => document.querySelectorAll("path.map-sensor-line")
+    const rings = () => document.querySelectorAll("path.map-sensor--highlighted")
+
+    it("draws lines to the hovered alarm's object from the sensors detecting it", () => {
+      liveScreen(undefined, [openAlarm], frame(s(700), [seenBy(drone, "rf-1", "tower-e"), seenBy(other, "rf-2")]))
+      fireEvent.mouseEnter(screen.getByRole("article"))
+      expect(lines()).toHaveLength(2)
+      expect(rings()).toHaveLength(2)
+      fireEvent.mouseLeave(screen.getByRole("article"))
+      expect(lines()).toHaveLength(0)
+      expect(rings()).toHaveLength(0)
+    })
+
+    it("draws no lines in live with nothing hovered", () => {
+      liveScreen(undefined, [openAlarm], frame(s(700), [seenBy(drone, "rf-1", "tower-e")]))
+      expect(lines()).toHaveLength(0)
+      expect(rings()).toHaveLength(0)
+    })
+
+    it("follows the hovered alarm while replaying another, and goes back on leave", () => {
+      liveScreen(frame(s(128), [seenBy(drone, "rf-1"), seenBy(other, "rf-2", "tower-e")]), [first, second])
+      fireEvent.click(replayButton(1))
+      expect(lines()).toHaveLength(1)
+      const row = screen.getAllByRole("listitem").find((item) => item.dataset.alarm === second.id)!
+      fireEvent.mouseEnter(row)
+      expect(lines()).toHaveLength(2)
+      expect(rings()).toHaveLength(2)
+      fireEvent.mouseLeave(row)
+      expect(lines()).toHaveLength(1)
+      expect(rings()).toHaveLength(1)
+    })
+
+    it("keeps the replayed alarm's lines while a sensor is hovered in the popover", async () => {
+      const live = { ...frame(s(700), []), sensors: [silent, { sensor: "rf-1", state: "ok" as const, since_ms: T0 }] }
+      liveScreen(frame(s(128), [seenBy(drone, "rf-1")]), [first], live)
+      fireEvent.click(replayButton(1))
+      fireEvent.click(pill())
+      const rows = await screen.findAllByRole("listitem")
+      const sensorRow = (id: string) => rows.find((row) => row.dataset.sensor === id)!
+      fireEvent.mouseEnter(sensorRow("tower-e"))
+      expect(lines()).toHaveLength(1)
+      expect(rings()).toHaveLength(2) // rf-1 for its line, tower-e for the hover
+      fireEvent.mouseLeave(sensorRow("tower-e"))
+      fireEvent.mouseEnter(sensorRow("rf-1"))
+      expect(rings()).toHaveLength(1) // once, though both point at it
+    })
+
+    it("draws no lines when the replayed alarm's object is not in the picture at T", () => {
+      liveScreen(frame(s(128), [seenBy(other, "rf-1")]), [first], frame(s(700), [seenBy(drone, "rf-1")]))
+      fireEvent.click(replayButton(1))
+      expect(lines()).toHaveLength(0)
+      expect(rings()).toHaveLength(0)
+    })
+
+    it("draws the lines from the picture at T in review", () => {
+      liveScreen(frame(s(128), [seenBy(drone, "rf-1")]), [first], frame(s(700), [seenBy(drone, "rf-1", "rf-2", "tower-e")]))
+      fireEvent.mouseEnter(screen.getByRole("article"))
+      expect(lines()).toHaveLength(3) // live
+      fireEvent.mouseLeave(screen.getByRole("article"))
+      fireEvent.click(replayButton(1))
+      expect(lines()).toHaveLength(1) // at T
     })
   })
 
@@ -427,7 +496,7 @@ describe("OperatorScreen", () => {
   it("highlights the pin while its row is hovered", () => {
     liveScreen(undefined, [openAlarm], frame(s(700), [drone]))
     fireEvent.mouseEnter(screen.getByRole("article"))
-    expect(screen.getByTestId("map-highlight")).toHaveTextContent(`alarm:${openAlarm.id}`)
+    expect(screen.getByTestId("map-highlight")).toHaveTextContent(openAlarm.id)
     fireEvent.mouseLeave(screen.getByRole("article"))
     expect(screen.getByTestId("map-highlight")).toBeEmptyDOMElement()
   })

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils"
 
 import { type MapFocusRequest, MapFocus } from "./map-focus"
 import { ObjectMarkers } from "./object-markers"
+import { SensorLines } from "./sensor-lines"
 import { SensorMarkers } from "./sensor-markers"
 import { ZoneLayer } from "./zone-layer"
 
@@ -26,7 +27,9 @@ type SiteMapProps = {
   nextAlarmId: string | null // the Next up alarm: its pin keeps its label
   atMs: number | null // the clock of the picture on screen: the pins' durations
   sensorStates: SensorHealth[]
-  highlight: Highlight // what the list or the sensors popover points at
+  focusedAlarmId: string | null // the hovered alarm, else the replayed one
+  focusedObject: PictureObject | null // the focused alarm's object, in the picture on screen
+  highlightedSensorId: string | null // the sensor whose popover row is hovered
   onHighlight: (highlight: Highlight) => void // a pin is hovered
   focus: MapFocusRequest | null // Show on map
 }
@@ -39,14 +42,24 @@ export function SiteMap({
   nextAlarmId,
   atMs,
   sensorStates,
-  highlight,
+  focusedAlarmId,
+  focusedObject,
+  highlightedSensorId,
   onHighlight,
   focus,
 }: SiteMapProps) {
   const bounds = useMemo(() => siteBounds(site), [site])
-  // `site-map` scopes the map's CSS (globals.css); `has-highlight` dims everything but the highlighted alarm.
+  // Ringed: the sensors with a line, and the hovered popover row, once each. Memoised, so the sensor layer stays
+  // memoised: the cache keeps an unchanged `fresh_sensors` array across pictures (structural sharing).
+  const freshSensors = focusedObject?.fresh_sensors
+  const ringedSensorIds = useMemo(() => {
+    const ids = new Set(freshSensors)
+    if (highlightedSensorId !== null) ids.add(highlightedSensorId)
+    return [...ids]
+  }, [freshSensors, highlightedSensorId])
+  // `site-map` scopes the map's CSS (globals.css); `has-highlight` dims everything but the focused alarm.
   return (
-    <div className={cn("site-map h-full", highlight?.kind === "alarm" && "has-highlight")}>
+    <div className={cn("site-map h-full", focusedAlarmId !== null && "has-highlight")}>
       <MapContainer
         bounds={bounds}
         boundsOptions={{ padding: [24, 24] }}
@@ -56,17 +69,14 @@ export function SiteMap({
       >
         <ScaleControl imperial={false} />
         <ZoneLayer zones={site.zones} />
-        <SensorMarkers
-          sensors={site.sensors}
-          states={sensorStates}
-          highlightedId={highlight?.kind === "sensor" ? highlight.id : null}
-        />
+        <SensorLines sensors={site.sensors} object={focusedObject} alarmId={focusedAlarmId} />
+        <SensorMarkers sensors={site.sensors} states={sensorStates} highlightedIds={ringedSensorIds} />
         <ObjectMarkers
           objects={objects}
           alarmed={alarmed}
           labels={labels}
           nextAlarmId={nextAlarmId}
-          highlightedAlarmId={highlight?.kind === "alarm" ? highlight.id : null}
+          highlightedAlarmId={focusedAlarmId}
           atMs={atMs}
           onHighlight={(id) => onHighlight(id === null ? null : { kind: "alarm", id })}
         />

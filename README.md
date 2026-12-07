@@ -2,6 +2,10 @@
 
 A service that turns a live sensor feed into alarms, and an operator screen with a live map, the alarm list and a 15-minute timeline. The task is in [`BRIEF.md`](BRIEF.md).
 
+<p align="center">
+  <img src="docs/screenshots/19-two-open-alarms.png" alt="The operator screen with two open alarms" width="720">
+</p>
+
 ## Run
 
 Needs Docker with Compose v2. Nothing else: no Python, `uv`, Node or `make` on your machine. Ports 8000 and 8700 must be free.

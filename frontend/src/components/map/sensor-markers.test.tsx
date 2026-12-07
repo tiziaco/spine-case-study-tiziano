@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react"
-import type { PathOptions } from "leaflet"
+import L, { type PathOptions } from "leaflet"
 import type { ReactNode } from "react"
 import { expect, it, vi } from "vitest"
 
@@ -51,4 +51,16 @@ it("draws a silent sensor grey and dashed, and says so", () => {
   expect(silent).toHaveAttribute("data-dash", sensorSilentStyle.dashArray as string)
   expect(silent).toHaveTextContent("tower-e · silent")
   expect(ok).toHaveAttribute("data-fill", sensorStyle.rf.fillColor)
+})
+
+// react-leaflet restyles a marker with Leaflet's setStyle, which keeps every option the new style leaves out. So each
+// style a silent sensor can go back to must clear the dash itself, or the marker stays dashed after it recovers.
+it.each([
+  ["ok camera", sensorStyle.camera],
+  ["ok rf", sensorStyle.rf],
+  ["booting camera", sensorBootingStyle.camera],
+  ["booting rf", sensorBootingStyle.rf],
+])("drops the silent dash when a sensor goes back to %s", (_name, style) => {
+  const marker = L.circleMarker([0, 0], sensorSilentStyle).setStyle(style)
+  expect(marker.options.dashArray).toBeFalsy()
 })

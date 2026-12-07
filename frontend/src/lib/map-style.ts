@@ -24,16 +24,18 @@ export const bufferStyle: PathOptions = {
 
 export const sensorRadius = 5
 
+// `dashArray: ""` in every style a silent sensor can go back to: react-leaflet restyles with Leaflet's setStyle, which
+// keeps any option the new style leaves out, so without it a recovered sensor would stay dashed.
 export const sensorStyle: Record<SensorKind, PathOptions> = {
-  camera: { color: "#1e3a8a", weight: 2, fillColor: "#3b82f6", fillOpacity: 1 },
-  rf: { color: "#4c1d95", weight: 2, fillColor: "#8b5cf6", fillOpacity: 1 },
+  camera: { color: "#1e3a8a", weight: 2, dashArray: "", fillColor: "#3b82f6", fillOpacity: 1 },
+  rf: { color: "#4c1d95", weight: 2, dashArray: "", fillColor: "#8b5cf6", fillOpacity: 1 },
 }
 
 // A booting sensor is hollow in its kind's colour; a silent one is grey and dashed, whatever its kind. Neutral on
 // purpose: red is for alarms and a lost connection, amber for zones and review.
 export const sensorBootingStyle: Record<SensorKind, PathOptions> = {
-  camera: { color: "#1e3a8a", weight: 2, fillColor: "#ffffff", fillOpacity: 1 },
-  rf: { color: "#4c1d95", weight: 2, fillColor: "#ffffff", fillOpacity: 1 },
+  camera: { color: "#1e3a8a", weight: 2, dashArray: "", fillColor: "#ffffff", fillOpacity: 1 },
+  rf: { color: "#4c1d95", weight: 2, dashArray: "", fillColor: "#ffffff", fillOpacity: 1 },
 }
 
 export const sensorSilentStyle: PathOptions = {

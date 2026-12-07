@@ -7,7 +7,8 @@ import { MapContainer, ScaleControl } from "react-leaflet"
 import type { AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
-import { mapBackground } from "@/lib/map-style"
+import type { Highlight } from "@/lib/highlight"
+import { cn } from "@/lib/utils"
 
 import { ObjectMarkers } from "./object-markers"
 import { SensorMarkers } from "./sensor-markers"
@@ -21,24 +22,31 @@ type SiteMapProps = {
   objects: PictureObject[]
   alarmed: Map<string, AlarmMark>
   sensorStates: SensorHealth[]
+  highlight: Highlight // what the list or the sensors popover points at
 }
 
-export function SiteMap({ site, objects, alarmed, sensorStates }: SiteMapProps) {
+export function SiteMap({ site, objects, alarmed, sensorStates, highlight }: SiteMapProps) {
   const bounds = useMemo(() => siteBounds(site), [site])
+  // `site-map` scopes the map's CSS (globals.css); `has-highlight` dims everything but the highlighted alarm.
   return (
-    <MapContainer
-      bounds={bounds}
-      boundsOptions={{ padding: [24, 24] }}
-      zoomSnap={0.25}
-      attributionControl={false}
-      className="h-full w-full"
-      style={{ background: mapBackground }}
-    >
-      <ScaleControl imperial={false} />
-      <ZoneLayer zones={site.zones} />
-      <SensorMarkers sensors={site.sensors} states={sensorStates} />
-      <ObjectMarkers objects={objects} alarmed={alarmed} />
-    </MapContainer>
+    <div className={cn("site-map h-full", highlight?.kind === "alarm" && "has-highlight")}>
+      <MapContainer
+        bounds={bounds}
+        boundsOptions={{ padding: [24, 24] }}
+        zoomSnap={0.25}
+        attributionControl={false}
+        className="h-full w-full"
+      >
+        <ScaleControl imperial={false} />
+        <ZoneLayer zones={site.zones} />
+        <SensorMarkers
+          sensors={site.sensors}
+          states={sensorStates}
+          highlightedId={highlight?.kind === "sensor" ? highlight.id : null}
+        />
+        <ObjectMarkers objects={objects} alarmed={alarmed} />
+      </MapContainer>
+    </div>
   )
 }
 

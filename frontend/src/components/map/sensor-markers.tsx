@@ -3,28 +3,32 @@ import { CircleMarker, Tooltip } from "react-leaflet"
 
 import type { SensorHealth } from "@/lib/api/picture"
 import type { Sensor } from "@/lib/api/site"
-import { sensorBootingStyle, sensorRadius, sensorSilentStyle, sensorStyle } from "@/lib/map-style"
+import { sensorRadius, sensorStyle } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
 
-// Memoised: it re-renders only when the site or the sensor states change, not with the 1 Hz object updates.
-// A sensor with no state (no picture yet) looks ok.
+// Memoised: it re-renders only when the site, the sensor states or the highlight change, not with the 1 Hz object
+// updates. A sensor with no state (no picture yet) looks ok.
+// The style is given as the marker's own options, not `pathOptions`: Leaflet reads the class only when it creates
+// the path, and react-leaflet applies `pathOptions` after that. So the key holds the look: a new look is a new marker.
 export const SensorMarkers = memo(function SensorMarkers({
   sensors,
   states,
+  highlightedId,
 }: {
   sensors: Sensor[]
   states: SensorHealth[]
+  highlightedId: string | null // the sensor whose popover row is hovered
 }) {
   return sensors.map((sensor) => {
     const state = states.find((health) => health.sensor === sensor.id)?.state ?? "ok"
-    const style =
-      state === "silent"
-        ? sensorSilentStyle
-        : state === "booting"
-          ? sensorBootingStyle[sensor.kind]
-          : sensorStyle[sensor.kind]
+    const highlighted = sensor.id === highlightedId
     return (
-      <CircleMarker key={sensor.id} center={[sensor.lat, sensor.lon]} radius={sensorRadius} pathOptions={style}>
+      <CircleMarker
+        key={`${sensor.id}:${state}:${highlighted}`}
+        center={[sensor.lat, sensor.lon]}
+        radius={sensorRadius}
+        {...sensorStyle(state, highlighted)}
+      >
         <Tooltip permanent direction="right" offset={[sensorRadius + 2, 0]}>
           {messages.map.sensor(sensor.id, state === "ok" ? null : state)}
         </Tooltip>

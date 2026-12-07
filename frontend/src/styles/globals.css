@@ -170,3 +170,111 @@
     @apply font-sans;
   }
 }
+/* Map. Unlayered on purpose: leaflet.css is unlayered, and unlayered rules beat any @layer whatever their
+   specificity. Scoped by .site-map (the map's wrapper), so these also out-rank Leaflet's own selectors. Everything
+   reads the tokens, so a theme switch restyles the map with no Leaflet call. SVG paths: a CSS property beats the
+   stroke/fill attributes Leaflet writes. */
+.site-map .leaflet-container {
+  background-color: var(--map);
+  /* A decorative 50 px grid, fixed on screen (not metric: the scale bar gives distance). */
+  background-image:
+    linear-gradient(var(--map-grid) 1px, transparent 1px), linear-gradient(90deg, var(--map-grid) 1px, transparent 1px);
+  background-size: 50px 50px;
+  font-family: var(--font-sans);
+}
+
+.site-map .map-zone {
+  stroke: var(--zone);
+  fill: var(--zone);
+  fill-opacity: 0.1;
+}
+.site-map .map-buffer {
+  stroke: var(--zone);
+  fill: var(--zone);
+  fill-opacity: 0.04;
+}
+
+.site-map .map-sensor {
+  stroke: var(--fg-muted);
+  fill: var(--map);
+  fill-opacity: 1;
+}
+.site-map .map-sensor--booting,
+.site-map .map-sensor--silent {
+  stroke: var(--caution);
+}
+.site-map .map-sensor--highlighted {
+  stroke-width: 4;
+}
+
+/* Objects with no alarm, neutral grey, by shape. Leaflet places a marker with an inline transform, so a shape that
+   needs one (the drone's diamond) is drawn by ::before. */
+.site-map .map-object::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: var(--object);
+}
+.site-map .map-object--drone::before {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+.site-map .map-object--vehicle::before {
+  border-radius: 2px;
+}
+.site-map .map-object--bird {
+  opacity: 0.7;
+}
+.site-map .map-object--unknown::before {
+  background: transparent;
+  border: 1.5px dashed var(--object);
+}
+.site-map.has-highlight .map-object {
+  opacity: 0.35;
+}
+
+.site-map .leaflet-tooltip {
+  background-color: var(--surface);
+  color: var(--fg);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.site-map .leaflet-tooltip-top::before {
+  border-top-color: var(--line);
+}
+.site-map .leaflet-tooltip-bottom::before {
+  border-bottom-color: var(--line);
+}
+.site-map .leaflet-tooltip-left::before {
+  border-left-color: var(--line);
+}
+.site-map .leaflet-tooltip-right::before {
+  border-right-color: var(--line);
+}
+
+/* .leaflet-control.leaflet-bar: one class more than leaflet.css's `.leaflet-touch .leaflet-bar`. */
+.site-map .leaflet-control.leaflet-bar {
+  border-color: var(--line);
+  box-shadow: none;
+}
+.site-map .leaflet-bar a,
+.site-map .leaflet-bar a:hover,
+.site-map .leaflet-bar a:focus {
+  background-color: var(--surface);
+  color: var(--fg-muted);
+  border-color: var(--line);
+}
+.site-map .leaflet-bar a:hover {
+  background-color: var(--raised);
+}
+.site-map .leaflet-bar a.leaflet-disabled {
+  background-color: var(--surface);
+  color: var(--line);
+}
+
+.site-map .leaflet-control-scale-line {
+  background: transparent;
+  color: var(--fg-muted);
+  border-color: var(--fg-muted);
+}

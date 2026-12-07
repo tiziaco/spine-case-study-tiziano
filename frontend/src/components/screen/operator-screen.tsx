@@ -106,6 +106,7 @@ export function OperatorScreen() {
                 objects={shown?.objects ?? NO_OBJECTS}
                 alarmed={alarmed}
                 sensorStates={shown?.sensors ?? NO_SENSORS}
+                highlight={highlight}
               />
             )}
           </div>

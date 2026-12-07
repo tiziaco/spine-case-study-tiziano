@@ -10,6 +10,7 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge } from "./alarm-badge"
+import { ReplayButton } from "./replay-button"
 import { useAcknowledge } from "./use-acknowledge"
 
 type NextUpCardProps = {
@@ -21,6 +22,9 @@ type NextUpCardProps = {
   highlighted: boolean
   onHighlight: (alarmId: string | null) => void
   onShowOnMap: (alarm: Alarm) => void
+  replayStartMs: number | null // null: opened before the timeline's left end
+  replaying: boolean // this alarm is the one being replayed
+  onReplay: (alarm: Alarm) => void
 }
 
 // How long a new card ignores Acknowledge: the second click of a double-click on the previous card's button must not
@@ -30,7 +34,19 @@ export const ARM_MS = 500
 
 // The one alarm to act on now, large. The queue keys it by alarm, so a new alarm is a new card. The card itself is not clickable: an Acknowledge button inside a clickable
 // card invites misclicks. A closed alarm's duration stops at its close, and its close reason replaces "unacknowledged".
-export function NextUpCard({ alarm, label, zoneName, timeZone, atMs, highlighted, onHighlight, onShowOnMap }: NextUpCardProps) {
+export function NextUpCard({
+  alarm,
+  label,
+  zoneName,
+  timeZone,
+  atMs,
+  highlighted,
+  onHighlight,
+  onShowOnMap,
+  replayStartMs,
+  replaying,
+  onReplay,
+}: NextUpCardProps) {
   const { acknowledge, isPending } = useAcknowledge(alarm)
   const highlightHandlers = useHighlightWhileActive(alarm.id, onHighlight)
   const [armed, setArmed] = useState(false)
@@ -79,6 +95,7 @@ export function NextUpCard({ alarm, label, zoneName, timeZone, atMs, highlighted
         >
           {messages.alarms.acknowledge}
         </Button>
+        <ReplayButton label={label} startMs={replayStartMs} pressed={replaying} size="lg" onReplay={() => onReplay(alarm)} />
         <Tooltip>
           <TooltipTrigger
             render={

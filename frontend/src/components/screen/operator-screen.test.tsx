@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
+import { ARM_MS } from "@/components/alarms/next-up-card"
 import type { MapFocusRequest } from "@/components/map/map-focus"
 import { type Site, useSite } from "@/lib/api/site"
 import type { Highlight } from "@/lib/highlight"
@@ -20,19 +21,26 @@ vi.mock("@/lib/api/picture", async (original) => ({
   usePicture: vi.fn(),
   useSnapshot: vi.fn(),
 }))
+const ackMutate = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/alarms", async (original) => ({
   ...(await original<typeof import("@/lib/api/alarms")>()),
   useAlarms: vi.fn(),
-  useAcknowledgeAlarm: () => ({ mutate: vi.fn(), isPending: false }), // the rows need it; this test does not ack
+  useAcknowledgeAlarm: () => ({ mutate: ackMutate, isPending: false }),
 }))
 // The Base UI slider hides its thumb until it can measure the layout, and jsdom has none: no element has the role
-// "slider". The timeline bar has its own tests; here a button stands in for it and sends the T a test sets.
-const timeline = vi.hoisted(() => ({ atMs: 0 }))
+// "slider". The timeline bar has its own tests; here a button stands in for it and sends the T a test sets (null: a
+// thumb released at the right end), and a Live button sends null, as the real one does.
+const timeline = vi.hoisted(() => ({ atMs: 0 as number | null }))
 vi.mock("@/components/timeline/timeline-bar", () => ({
   TimelineBar: ({ onReview }: { onReview: (atMs: number | null) => void }) => (
-    <button type="button" onClick={() => onReview(timeline.atMs)}>
-      review
-    </button>
+    <>
+      <button type="button" onClick={() => onReview(timeline.atMs)}>
+        review
+      </button>
+      <button type="button" onClick={() => onReview(null)}>
+        {messages.timeline.live}
+      </button>
+    </>
   ),
 }))
 // Leaflet needs a real browser layout; the screen test only checks what the map is given.
@@ -143,11 +151,72 @@ describe("OperatorScreen", () => {
     )
     return render(<OperatorScreen />)
   }
-  // The timeline sends T, as the real bar does once the thumb rests or is released.
-  const review = (atMs: number) => {
+  // The timeline sends T, as the real bar does once the thumb rests or is released; null at the right end.
+  const review = (atMs: number | null) => {
     timeline.atMs = atMs
     fireEvent.click(screen.getByRole("button", { name: "review" }))
   }
+  const replayButton = (label: number) => screen.getByRole("button", { name: messages.alarms.replayAlarm(label) })
+  const pressedReplays = () => screen.queryAllByRole("button", { pressed: true })
+  const ringed = () => document.querySelectorAll('[data-highlighted="true"]')
+
+  describe("replay", () => {
+    afterEach(() => vi.useRealTimers())
+    // The recording's second alarm, on the other object, 200 s later.
+    const second: Alarm = { ...first, id: "a3f9c2e1-a2", object_id: other.id, opened_at_ms: s(331), closed_at_ms: s(353) }
+
+    it("replays the Next up alarm from 3 s before it opened", () => {
+      vi.useFakeTimers() // the card takes Acknowledge once armed
+      liveScreen(frame(s(128), [drone]), [first])
+      act(() => vi.advanceTimersByTime(ARM_MS))
+      fireEvent.click(replayButton(1))
+      expect(useSnapshot).toHaveBeenLastCalledWith(s(128))
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(1))
+      expect(replayButton(1)).toHaveAttribute("aria-pressed", "true")
+      expect(screen.getByRole("banner")).toHaveTextContent(messages.mode.review)
+      expect(screen.getByRole("article")).toHaveAttribute("data-highlighted", "true") // the ring follows the replay
+      fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+      expect(ackMutate).toHaveBeenLastCalledWith({ alarmId: first.id, operator: OPERATOR }, expect.anything())
+    })
+
+    it("forgets the replayed alarm on Back to live, the Live button and a thumb released at the right end", () => {
+      liveScreen(frame(s(128), [drone]), [first])
+      const leaves = [
+        () => fireEvent.click(screen.getByRole("button", { name: messages.review.backToLive })),
+        () => fireEvent.click(screen.getByRole("button", { name: messages.timeline.live })),
+        () => review(null),
+      ]
+      for (const leave of leaves) {
+        fireEvent.click(replayButton(1))
+        expect(pressedReplays()).toHaveLength(1)
+        leave()
+        expect(screen.queryByRole("status")).not.toBeInTheDocument() // live
+        expect(pressedReplays()).toHaveLength(0)
+        expect(ringed()).toHaveLength(0)
+      }
+    })
+
+    it("keeps the replayed alarm while the thumb moves", () => {
+      liveScreen(frame(s(300), [drone]), [first])
+      fireEvent.click(replayButton(1))
+      review(s(300))
+      expect(useSnapshot).toHaveBeenLastCalledWith(s(300))
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(1))
+      expect(replayButton(1)).toHaveAttribute("aria-pressed", "true")
+    })
+
+    it("replays another alarm while reviewing: jumps to its start and selects it", () => {
+      liveScreen(frame(s(128), [drone, other]), [first, second])
+      review(s(500)) // in review by dragging
+      fireEvent.click(replayButton(1))
+      fireEvent.click(replayButton(2))
+      expect(useSnapshot).toHaveBeenLastCalledWith(s(328))
+      expect(screen.getByRole("status")).toHaveTextContent(messages.review.replaying(2))
+      expect(pressedReplays()).toEqual([replayButton(2)])
+      const rows = screen.getAllByRole("listitem")
+      expect(rows.filter((row) => row.dataset.highlighted === "true").map((row) => row.dataset.alarm)).toEqual([second.id])
+    })
+  })
 
   it("draws the saved picture in review, and the live one again after Back to live", () => {
     liveScreen(frame(s(140), [drone]))

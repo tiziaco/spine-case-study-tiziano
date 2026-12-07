@@ -44,6 +44,9 @@ const show = (props: Partial<Parameters<typeof NextUpCard>[0]> = {}) =>
       highlighted={false}
       onHighlight={() => {}}
       onShowOnMap={() => {}}
+      replayStartMs={T0 + 552_000}
+      replaying={false}
+      onReplay={() => {}}
       {...props}
     />,
   )

@@ -3,7 +3,8 @@ import type { ReactNode } from "react"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { Alarm, AlarmLabels, QueueGroups } from "@/lib/api/alarms"
+import { type Alarm, type AlarmLabels, type QueueGroups, replayStart } from "@/lib/api/alarms"
+import type { TimelineRange } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 
@@ -15,15 +16,29 @@ type AlarmQueueProps = {
   site: Site | undefined // zone names and the timezone
   atMs: number | null // the live picture clock: durations
   labels: AlarmLabels
-  highlightedAlarmId: string | null
+  highlightedAlarmId: string | null // the focused alarm: hovered, else the replayed one
   onHighlight: (alarmId: string | null) => void
   onShowOnMap: (alarm: Alarm) => void
+  range: TimelineRange | null // the timeline's: where each alarm's replay can start
+  replayingAlarmId: string | null
+  onReplay: (alarm: Alarm) => void
 }
 
 // The alarms as a work queue: Next up (the oldest unacknowledged), Waiting (the other unacknowledged), In hand
 // (acknowledged, still open), Closed (acknowledged and closed, folded). The screen computes the groups, because the
 // map needs the Next up alarm too.
-export function AlarmQueue({ groups, site, atMs, labels, highlightedAlarmId, onHighlight, onShowOnMap }: AlarmQueueProps) {
+export function AlarmQueue({
+  groups,
+  site,
+  atMs,
+  labels,
+  highlightedAlarmId,
+  onHighlight,
+  onShowOnMap,
+  range,
+  replayingAlarmId,
+  onReplay,
+}: AlarmQueueProps) {
   if (!groups || !site) {
     return (
       <div className="space-y-2">
@@ -45,6 +60,9 @@ export function AlarmQueue({ groups, site, atMs, labels, highlightedAlarmId, onH
       highlighted={alarm.id === highlightedAlarmId}
       onHighlight={onHighlight}
       group={group}
+      replayStartMs={replayStart(alarm, range)}
+      replaying={alarm.id === replayingAlarmId}
+      onReplay={onReplay}
     />
   )
   const { next, waiting, inHand, closed } = groups
@@ -64,6 +82,9 @@ export function AlarmQueue({ groups, site, atMs, labels, highlightedAlarmId, onH
             highlighted={next.id === highlightedAlarmId}
             onHighlight={onHighlight}
             onShowOnMap={onShowOnMap}
+            replayStartMs={replayStart(next, range)}
+            replaying={next.id === replayingAlarmId}
+            onReplay={onReplay}
           />
         ) : (
           <p className="text-sm text-fg-muted">{messages.alarms.nothingToAck}</p>

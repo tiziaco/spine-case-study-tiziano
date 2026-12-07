@@ -6,6 +6,7 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge, badgeTone } from "./alarm-badge"
+import { ReplayButton } from "./replay-button"
 import { useAcknowledge } from "./use-acknowledge"
 
 type QueueRowProps = {
@@ -17,11 +18,26 @@ type QueueRowProps = {
   highlighted: boolean
   onHighlight: (alarmId: string | null) => void
   group: "waiting" | "inHand" | "closed"
+  replayStartMs: number | null // null: opened before the timeline's left end
+  replaying: boolean // this alarm is the one being replayed
+  onReplay: (alarm: Alarm) => void
 }
 
 // One alarm in the queue below the Next up card. Ack while unacknowledged; then who acknowledged it; once closed,
-// why and when.
-export function QueueRow({ alarm, label, zoneName, timeZone, atMs, highlighted, onHighlight, group }: QueueRowProps) {
+// why and when. Replay before Ack, small and muted so it does not compete with it. The row itself is not clickable.
+export function QueueRow({
+  alarm,
+  label,
+  zoneName,
+  timeZone,
+  atMs,
+  highlighted,
+  onHighlight,
+  group,
+  replayStartMs,
+  replaying,
+  onReplay,
+}: QueueRowProps) {
   const { acknowledge, isPending } = useAcknowledge(alarm)
   const highlightHandlers = useHighlightWhileActive(alarm.id, onHighlight)
   const time = (ms: number) => formatSiteTime(ms, timeZone)
@@ -43,6 +59,7 @@ export function QueueRow({ alarm, label, zoneName, timeZone, atMs, highlighted, 
           </p>
         </div>
         <span className="font-mono text-fg-muted tabular-nums">{formatDuration(alarm.opened_at_ms, untilMs)}</span>
+        <ReplayButton label={label} startMs={replayStartMs} pressed={replaying} size="sm" onReplay={() => onReplay(alarm)} />
         {alarm.ack === null && (
           // The outline variant's hover and dark classes would grey it: each is overridden.
           <Button

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import { type Alarm, type AlarmLabels, queueGroups, useAcknowledgeAlarm } from "@/lib/api/alarms"
+import type { TimelineRange } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
 
@@ -40,6 +41,7 @@ const c1: Alarm = { ...base, id: "c1", zone_id: "z3", opened_at_ms: T0 + 1_000, 
 const c2: Alarm = { ...base, id: "c2", zone_id: "z4", opened_at_ms: T0 + 2_000, closed_at_ms: T0 + 50_000, close_reason: "left", ack }
 const all = [c1, h, u2, c2, u1]
 const LABELS: AlarmLabels = new Map([["c1", 1], ["c2", 2], ["h", 3], ["u1", 4], ["u2", 5]])
+const range: TimelineRange = { fromMs: T0, toMs: at }
 
 beforeEach(() => {
   vi.mocked(useAcknowledgeAlarm).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<
@@ -56,10 +58,15 @@ const show = (alarms: Alarm[] | undefined, props: Partial<Parameters<typeof Alar
       highlightedAlarmId={null}
       onHighlight={() => {}}
       onShowOnMap={() => {}}
+      range={range}
+      replayingAlarmId={null}
+      onReplay={() => {}}
       {...props}
     />,
   )
 const section = (heading: string) => screen.getByRole("heading", { name: heading }).closest("section")!
+const replayButton = (label: number) => screen.getByRole("button", { name: messages.alarms.replayAlarm(label) })
+const openClosed = () => fireEvent.click(screen.getByRole("button", { name: messages.alarms.closedGroup(2) }))
 
 it("shows a skeleton while the alarms load", () => {
   const { container } = show(undefined)
@@ -88,7 +95,7 @@ it("lists acknowledged open alarms under In hand, without an Ack button", () => 
   const inHand = section(messages.alarms.inHand(1))
   expect(inHand).toHaveTextContent("Gate")
   expect(inHand).toHaveTextContent("acknowledged by Tiziano at 02:51:00 GMT+2")
-  expect(within(inHand).queryByRole("button")).not.toBeInTheDocument()
+  expect(within(inHand).queryByRole("button", { name: messages.alarms.ack })).not.toBeInTheDocument()
 })
 
 it("says what In hand is for while it is empty", () => {
@@ -143,6 +150,9 @@ it("clears the highlight when the hovered card's alarm is acknowledged and anoth
       highlightedAlarmId="u1"
       onHighlight={onHighlight}
       onShowOnMap={() => {}}
+      range={range}
+      replayingAlarmId={null}
+      onReplay={() => {}}
     />,
   )
   expect(screen.getByRole("article")).toHaveTextContent("Restricted core")
@@ -154,4 +164,41 @@ it("keeps its Ack button red in every state of the outline button", () => {
   const ackButton = within(section(messages.alarms.waiting(1))).getByRole("button", { name: messages.alarms.ack })
   for (const cls of ["text-alarm-text", "hover:text-alarm-text", "dark:border-alarm/60"]) expect(ackButton).toHaveClass(cls)
   for (const cls of ["hover:text-foreground", "dark:border-input"]) expect(ackButton).not.toHaveClass(cls)
+})
+
+it("offers Replay on the card and on every row, pressed only for the replayed alarm", () => {
+  const onReplay = vi.fn()
+  show(all, { replayingAlarmId: "u2", onReplay })
+  openClosed()
+  const pressed = (label: number) => replayButton(label).getAttribute("aria-pressed")
+  expect([1, 2, 3, 4, 5].map(pressed)).toEqual(["false", "false", "false", "false", "true"])
+  // On the card, between Acknowledge and Show on map.
+  const card = within(screen.getByRole("article")).getAllByRole("button")
+  expect(card.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
+    messages.alarms.acknowledge,
+    messages.alarms.replayAlarm(4),
+    messages.alarms.showOnMap,
+  ])
+  // On a row, before Ack; alone on an acknowledged row.
+  const waiting = within(section(messages.alarms.waiting(1))).getAllByRole("button")
+  expect(waiting.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([messages.alarms.replayAlarm(5), messages.alarms.ack])
+  expect(within(section(messages.alarms.inHand(1))).getAllByRole("button")).toEqual([replayButton(3)])
+  fireEvent.click(replayButton(3))
+  expect(onReplay).toHaveBeenCalledWith(h)
+})
+
+it("disables Replay for an alarm that opened before the timeline's left end", () => {
+  const onReplay = vi.fn()
+  show(all, { range: { fromMs: T0 + 3_000, toMs: at }, onReplay }) // c1 and c2 opened before it
+  openClosed()
+  for (const label of [1, 2]) expect(replayButton(label)).toHaveAttribute("aria-disabled", "true")
+  for (const label of [3, 4, 5]) expect(replayButton(label)).not.toHaveAttribute("aria-disabled", "true")
+  fireEvent.click(replayButton(1))
+  expect(onReplay).not.toHaveBeenCalled()
+})
+
+it("rings the replayed alarm's row while nothing is hovered", () => {
+  show(all, { highlightedAlarmId: "u2", replayingAlarmId: "u2" }) // the screen passes the focused alarm
+  expect(within(section(messages.alarms.waiting(1))).getByRole("listitem")).toHaveAttribute("data-highlighted", "true")
+  expect(replayButton(5)).toHaveAttribute("aria-pressed", "true")
 })

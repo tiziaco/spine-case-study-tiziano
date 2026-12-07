@@ -12,7 +12,16 @@ import { ModeChip } from "@/components/timeline/mode-chip"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { type Alarm, type AlarmSpan, alarmedObjects, alarmSpans, queueGroups, useAlarmLabels, useAlarms } from "@/lib/api/alarms"
+import {
+  type Alarm,
+  type AlarmSpan,
+  alarmedObjects,
+  alarmSpans,
+  queueGroups,
+  replayStart,
+  useAlarmLabels,
+  useAlarms,
+} from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import {
   type PictureObject,
@@ -23,7 +32,7 @@ import {
   useSnapshot,
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
-import type { Highlight, Review } from "@/lib/highlight"
+import { focusedAlarmId, type Highlight, type Review } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 
 // One constant each, so an empty picture or list is not a new array every render.
@@ -71,6 +80,11 @@ export function OperatorScreen() {
     const object = shown?.objects.find((o) => o.id === alarm.object_id)
     setFocus((prev) => ({ lat: object?.lat ?? alarm.lat, lon: object?.lon ?? alarm.lon, seq: (prev?.seq ?? 0) + 1 }))
   }
+  // Replay: review from 3 s before the alarm opened, the alarm selected; also from review, to another or the same one.
+  const replay = (alarm: Alarm) => {
+    const atMs = replayStart(alarm, range)
+    if (atMs !== null) setReview({ atMs, alarmId: alarm.id })
+  }
   const timeZone = site.data?.timezone ?? null
 
   return (
@@ -96,9 +110,12 @@ export function OperatorScreen() {
             site={site.data}
             atMs={live.data?.at_ms ?? null}
             labels={labels}
-            highlightedAlarmId={highlight?.kind === "alarm" ? highlight.id : null}
+            highlightedAlarmId={focusedAlarmId(highlight, review)} // the ring follows the focused alarm
             onHighlight={(id) => setHighlight(id === null ? null : { kind: "alarm", id })}
             onShowOnMap={showOnMap}
+            range={range}
+            replayingAlarmId={review?.alarmId ?? null}
+            onReplay={replay}
           />
         </aside>
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}

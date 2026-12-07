@@ -1,5 +1,8 @@
 // All user-facing copy, including error copy. The server's own text never reaches the UI.
 export const messages = {
+  app: {
+    title: "Site picture", // the tab and the top bar
+  },
   errors: {
     notFound: "Not found.",
     alarmNotFound: "This alarm no longer exists.",

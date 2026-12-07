@@ -1,8 +1,9 @@
 import "@/styles/globals.css"
 
 import { Providers } from "@/components/providers"
+import { messages } from "@/lib/messages"
 
-export const metadata = { title: "Site picture" }
+export const metadata = { title: messages.app.title }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   // suppressHydrationWarning: next-themes sets the theme class on <html> before hydration.

@@ -7,7 +7,9 @@ type SeenByChipsProps = {
 }
 
 // The sensors that saw the alarmed object, in id order so the list does not shuffle. Filled: detecting it now; outline:
-// saw it earlier. Display only; neutral colours, because a sensor that lost the object is not a fault.
+// saw it earlier. Display only; neutral colours, because a sensor that lost the object is not a fault. The alarm's
+// sensors are those of the stay (DECISIONS.md): after the object leaves the zone, a sensor that picks it up gets a map
+// line (who sees it now) but no chip.
 export function SeenByChips({ sensors, detecting }: SeenByChipsProps) {
   return (
     <div className="space-y-1.5">

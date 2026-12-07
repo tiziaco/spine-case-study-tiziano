@@ -148,7 +148,7 @@ export function OperatorScreenLoader() {
 }
 ```
 
-- `"use client"` goes in exactly two files, `components/providers.tsx` and `components/screen/operator-screen-loader.tsx`.
+- `"use client"` goes in exactly two of our files, `components/providers.tsx` and `components/screen/operator-screen-loader.tsx`. The shadcn primitives in `components/ui/` come with it from the CLI; leave it there, or the next re-add brings it back.
   Everything they import is client code already. (shadcn primitives ship with the directive; leave it.)
 - The skeleton has its own file so it is in the page's first bundle. Declared inside `operator-screen.tsx`, it
   would load with the screen it is meant to stand in for.

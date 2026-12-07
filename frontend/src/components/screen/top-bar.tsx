@@ -14,7 +14,7 @@ type TopBarProps = {
 export function TopBar({ clock, connection, sensors }: TopBarProps) {
   return (
     <header className="flex h-12 items-center gap-2.5 border-b border-line bg-surface px-4">
-      <h1 className="mr-2 text-sm font-bold tracking-[0.14em] uppercase">Site picture</h1>
+      <h1 className="mr-2 text-sm font-bold tracking-[0.14em] uppercase">{messages.app.title}</h1>
       {clock}
       {connection}
       {sensors}

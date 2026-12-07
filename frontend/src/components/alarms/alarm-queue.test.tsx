@@ -204,3 +204,12 @@ it("rings the replayed alarm's row while nothing is hovered", () => {
   expect(within(section(messages.alarms.waiting(1))).getByRole("listitem")).toHaveAttribute("data-highlighted", "true")
   expect(replayButton(5)).toHaveAttribute("aria-pressed", "true")
 })
+
+it("keeps a row's duration and time on one line, and never truncates the class", () => {
+  show(all)
+  const row = within(section(messages.alarms.waiting(1))).getByRole("listitem")
+  expect(within(row).getByText("9 min 40 s")).toHaveClass("whitespace-nowrap")
+  expect(within(row).getByText(/GMT\+2/)).toHaveClass("whitespace-nowrap")
+  expect(within(row).getByText("Restricted core")).toHaveClass("truncate")
+  expect(within(row).getByText(/^person/)).not.toHaveClass("truncate")
+})

@@ -55,10 +55,10 @@ export function QueueRow({
         <div className="min-w-0 grow">
           <p className="truncate font-medium">{zoneName}</p>
           <p className="text-xs text-fg-muted">
-            {alarm.object_class} · <span className="font-mono">{time(alarm.opened_at_ms)}</span>
+            {alarm.object_class} · <span className="font-mono whitespace-nowrap">{time(alarm.opened_at_ms)}</span>
           </p>
         </div>
-        <span className="font-mono text-fg-muted tabular-nums">{formatDuration(alarm.opened_at_ms, untilMs)}</span>
+        <span className="font-mono whitespace-nowrap text-fg-muted tabular-nums">{formatDuration(alarm.opened_at_ms, untilMs)}</span>
         <ReplayButton label={label} startMs={replayStartMs} pressed={replaying} size="sm" onReplay={() => onReplay(alarm)} />
         {alarm.ack === null && (
           // The outline variant's hover and dark classes would grey it: each is overridden.

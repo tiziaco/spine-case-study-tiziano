@@ -4,7 +4,7 @@ import { latLngBounds, type LatLngBounds } from "leaflet"
 import { useMemo } from "react"
 import { MapContainer, ScaleControl } from "react-leaflet"
 
-import type { AlarmLook } from "@/lib/api/alarms"
+import type { AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import { mapBackground } from "@/lib/map-style"
@@ -19,7 +19,7 @@ import { ZoneLayer } from "./zone-layer"
 type SiteMapProps = {
   site: Site
   objects: PictureObject[]
-  alarmed: Map<string, AlarmLook>
+  alarmed: Map<string, AlarmMark>
   sensorStates: SensorHealth[]
 }
 

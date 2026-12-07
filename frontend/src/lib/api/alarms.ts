@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
 
 import { HISTORY_WINDOW_MS } from "@/lib/time"
 
@@ -31,6 +32,12 @@ export type Alarm = {
 
 // How an object with an open alarm is drawn on the map.
 export type AlarmLook = "unacknowledged" | "acknowledged"
+
+// The alarm an object is marked with, and how it looks.
+export type AlarmMark = { alarm: Alarm; look: AlarmLook }
+
+// Alarm id → its number, shown on the row, the map pin and the timeline span.
+export type AlarmLabels = ReadonlyMap<string, number>
 
 export const alarmKeys = {
   all: ["alarms"] as const,
@@ -84,11 +91,55 @@ export function visibleAlarms(alarms: Alarm[], atMs: number | null): Alarm[] {
   return alarms.filter((a) => a.ack === null || a.closed_at_ms === null || atMs - a.closed_at_ms <= HISTORY_WINDOW_MS)
 }
 
-// Object id → how to draw it. Live (`atMs` null): from open alarms. At T: as of T, from the alarm's opened time
-// until its closed time (the first second outside the zone), acknowledged from the ack's picture time on.
-// An object with several takes "unacknowledged" if any is.
-export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmLook> {
-  const looks = new Map<string, AlarmLook>()
+// Numbers the alarms it has not seen yet, after the highest number so far, in opened order (ties by id). A number
+// is never reused or changed, also once its alarm has left the list. Returns `prev` itself when every alarm already
+// has one, so a refetch of the same list changes nothing.
+export function assignLabels(prev: AlarmLabels, alarms: Alarm[]): AlarmLabels {
+  const unseen = alarms.filter((a) => !prev.has(a.id))
+  if (unseen.length === 0) return prev
+  let last = Math.max(0, ...prev.values())
+  const next = new Map(prev)
+  for (const a of unseen.toSorted((x, y) => x.opened_at_ms - y.opened_at_ms || x.id.localeCompare(y.id))) {
+    next.set(a.id, ++last)
+  }
+  return next
+}
+
+// The numbers for this browser session: kept in state, extended during render when new alarms arrive (React's
+// "adjust state while rendering" pattern: no effect, so a new alarm is numbered in the same render it appears).
+export function useAlarmLabels(alarms: Alarm[] | undefined): AlarmLabels {
+  const [labels, setLabels] = useState<AlarmLabels>(() => new Map())
+  const next = assignLabels(labels, alarms ?? [])
+  if (next !== labels) setLabels(next)
+  return next
+}
+
+export type QueueGroups = {
+  next: Alarm | null // the oldest unacknowledged alarm, open or closed: the one to act on
+  waiting: Alarm[] // the other unacknowledged ones, oldest first
+  inHand: Alarm[] // acknowledged and still open, oldest first
+  closed: Alarm[] // acknowledged and closed, newest closed first
+}
+
+// The alarm panel's work queue, over the alarms still listed at `atMs` (visibleAlarms).
+export function queueGroups(alarms: Alarm[], atMs: number | null): QueueGroups {
+  const byOpened = visibleAlarms(alarms, atMs).toSorted((a, b) => a.opened_at_ms - b.opened_at_ms)
+  const [next = null, ...waiting] = byOpened.filter((a) => a.ack === null)
+  return {
+    next,
+    waiting,
+    inHand: byOpened.filter((a) => a.ack !== null && a.closed_at_ms === null),
+    closed: byOpened
+      .filter((a) => a.ack !== null && a.closed_at_ms !== null)
+      .sort((a, b) => (b.closed_at_ms ?? 0) - (a.closed_at_ms ?? 0)),
+  }
+}
+
+// Object id → the alarm it is marked with and how to draw it. Live (`atMs` null): from open alarms. At T: as of T,
+// from the alarm's opened time until its closed time (the first second outside the zone), acknowledged from the
+// ack's picture time on. An object with several takes an unacknowledged one if any, then the oldest opened.
+export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmMark> {
+  const marks = new Map<string, AlarmMark>()
   for (const a of alarms) {
     const counts =
       atMs === null
@@ -96,8 +147,13 @@ export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string
         : a.opened_at_ms <= atMs && (a.closed_at_ms === null || a.closed_at_ms > atMs)
     if (!counts) continue
     const acked = a.ack !== null && (atMs === null || a.ack.acked_at_ms <= atMs)
-    if (!acked) looks.set(a.object_id, "unacknowledged")
-    else if (!looks.has(a.object_id)) looks.set(a.object_id, "acknowledged")
+    const mark: AlarmMark = { alarm: a, look: acked ? "acknowledged" : "unacknowledged" }
+    const held = marks.get(a.object_id)
+    const wins =
+      !held ||
+      (mark.look === "unacknowledged" && held.look === "acknowledged") ||
+      (mark.look === held.look && a.opened_at_ms < held.alarm.opened_at_ms)
+    if (wins) marks.set(a.object_id, mark)
   }
-  return looks
+  return marks
 }

@@ -3,6 +3,7 @@ import type { ReactNode } from "react"
 import type { PathOptions } from "leaflet"
 import { expect, it, vi } from "vitest"
 
+import type { Alarm } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
 import { alarmedRadius, alarmStyle, objectRadius, objectStyle } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
@@ -27,6 +28,20 @@ const drone: PictureObject = {
   sensors: ["rf-1", "tower-e", "tower-n"],
   last_seen_ms: 1000,
 }
+const droneAlarm: Alarm = {
+  id: "a3f9c2e1-a1",
+  zone_id: "restricted-core",
+  object_id: drone.id,
+  object_class: "drone",
+  opened_at_ms: 0,
+  last_seen_at_ms: 0,
+  closed_at_ms: null,
+  close_reason: null,
+  sensors: ["rf-1"],
+  lat: 48.31,
+  lon: 11.91,
+  ack: null,
+}
 const person: PictureObject = { ...drone, id: "a3f9c2e1-2", object_class: "person", sensors: ["tower-s"] }
 
 it("draws one marker per object and names every sensor that sees it", () => {
@@ -36,7 +51,7 @@ it("draws one marker per object and names every sensor that sees it", () => {
 })
 
 it.each(["unacknowledged", "acknowledged"] as const)("draws an object with an %s alarm in the alarm look", (look) => {
-  render(<ObjectMarkers objects={[drone, person]} alarmed={new Map([[drone.id, look]])} />)
+  render(<ObjectMarkers objects={[drone, person]} alarmed={new Map([[drone.id, { alarm: droneAlarm, look }]])} />)
   const [droneMarker, personMarker] = screen.getAllByTestId("marker")
   expect(droneMarker).toHaveAttribute("data-fill", alarmStyle[look].fillColor)
   expect(droneMarker).toHaveAttribute("data-radius", String(alarmedRadius))

@@ -40,6 +40,7 @@ export const messages = {
     label: (n: number) => `Alarm ${n}`,
     entered: (objectClass: string, time: string) => `${objectClass} · entered ${time}`,
     seenBy: (sensors: string[]) => `Seen by ${sensors.join(", ")}`,
+    pinLabel: (objectClass: string, duration: string) => `${objectClass} ${duration}`,
     closedAt: (reason: string, time: string) => `${reason} at ${time}`,
     acknowledgedBy: (operator: string, time: string) => `acknowledged by ${operator} at ${time}`,
   },

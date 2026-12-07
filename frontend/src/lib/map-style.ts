@@ -38,10 +38,21 @@ function objectDivIcon(objectClass: ObjectClass, size: number): DivIcon {
   return new DivIcon({ className: `map-object map-object--${objectClass}`, html: "", iconSize: [size, size] })
 }
 
-export const alarmedRadius = 9
+// An alarmed object: its alarm's number in a disc, solid red until acknowledged, then a red outline; `ring` while its
+// row is highlighted. Cached, so the same inputs give the same icon object: react-leaflet calls setIcon (rebuilding
+// the marker's element) only when the icon object changes, not at every 1 Hz update.
+const alarmPinIcons = new Map<string, DivIcon>()
 
-// An object with an open alarm, whatever its class: solid red until acknowledged, then a red outline.
-export const alarmStyle: Record<AlarmLook, PathOptions> = {
-  unacknowledged: { color: "#7f1d1d", weight: 2, fillColor: "#dc2626", fillOpacity: 1 },
-  acknowledged: { color: "#dc2626", weight: 3, fillColor: "#ffffff", fillOpacity: 0.6 },
+export function alarmPinIcon(label: number, look: AlarmLook, ring: boolean): DivIcon {
+  const key = `${label}:${look}:${ring}`
+  let icon = alarmPinIcons.get(key)
+  if (!icon) {
+    icon = new DivIcon({
+      className: `alarm-pin alarm-pin--${look}${ring ? " alarm-pin--ring" : ""}`,
+      html: String(label),
+      iconSize: [26, 26],
+    })
+    alarmPinIcons.set(key, icon)
+  }
+  return icon
 }

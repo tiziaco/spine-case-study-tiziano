@@ -5,6 +5,7 @@ import { TopBar } from "@/components/screen/top-bar"
 import { AlarmQueue } from "@/components/alarms/alarm-queue"
 import { ConnectionBanner, useConnectionProblem } from "@/components/connection/connection-banner"
 import { ConnectionPill, connectionState } from "@/components/connection/connection-pill"
+import type { MapFocusRequest } from "@/components/map/map-focus"
 import { SiteMap } from "@/components/map/site-map"
 import { SensorStatus } from "@/components/sensors/sensor-status"
 import { ModeChip } from "@/components/timeline/mode-chip"
@@ -60,6 +61,13 @@ export function OperatorScreen() {
   // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.
   const labels = useAlarmLabels(alarms.data)
   const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)
+  const [focus, setFocus] = useState<MapFocusRequest | null>(null)
+  // Show on map: to the object in the picture on screen, or to where the alarm last saw it when the object is not
+  // there (lost, or not there yet at T).
+  const showOnMap = (alarm: Alarm) => {
+    const object = shown?.objects.find((o) => o.id === alarm.object_id)
+    setFocus((prev) => ({ lat: object?.lat ?? alarm.lat, lon: object?.lon ?? alarm.lon, seq: (prev?.seq ?? 0) + 1 }))
+  }
   const timeZone = site.data?.timezone ?? null
 
   return (
@@ -87,7 +95,7 @@ export function OperatorScreen() {
             labels={labels}
             highlightedAlarmId={highlight?.kind === "alarm" ? highlight.id : null}
             onHighlight={(id) => setHighlight(id === null ? null : { kind: "alarm", id })}
-            onShowOnMap={() => {}}
+            onShowOnMap={showOnMap}
           />
         </aside>
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}
@@ -105,8 +113,13 @@ export function OperatorScreen() {
                 site={site.data}
                 objects={shown?.objects ?? NO_OBJECTS}
                 alarmed={alarmed}
+                labels={labels}
+                nextAlarmId={groups?.next?.id ?? null}
+                atMs={shown?.at_ms ?? null}
                 sensorStates={shown?.sensors ?? NO_SENSORS}
                 highlight={highlight}
+                onHighlight={setHighlight}
+                focus={focus}
               />
             )}
           </div>

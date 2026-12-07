@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import type { ReactNode } from "react"
-import type { DivIcon, PathOptions } from "leaflet"
+import type { DivIcon } from "leaflet"
+import { fireEvent } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 
 import type { Alarm } from "@/lib/api/alarms"
@@ -11,17 +12,26 @@ import { ObjectMarkers } from "./object-markers"
 
 // Leaflet needs a real browser layout: the test checks what the markers are given.
 vi.mock("react-leaflet", () => ({
-  CircleMarker: (props: { children: ReactNode; pathOptions: PathOptions; radius: number }) => (
-    <div data-testid="alarmed" data-fill={props.pathOptions.fillColor} data-radius={props.radius}>
+  Marker: (props: {
+    children: ReactNode
+    icon: DivIcon
+    eventHandlers?: { mouseover?: () => void; mouseout?: () => void }
+  }) => (
+    <div
+      data-testid="marker"
+      data-icon={props.icon.options.className}
+      data-html={props.icon.options.html as string}
+      onMouseEnter={() => props.eventHandlers?.mouseover?.()}
+      onMouseLeave={() => props.eventHandlers?.mouseout?.()}
+    >
       {props.children}
     </div>
   ),
-  Marker: (props: { children: ReactNode; icon: DivIcon }) => (
-    <div data-testid="marker" data-icon={props.icon.options.className}>
-      {props.children}
-    </div>
+  Tooltip: ({ children, permanent }: { children: ReactNode; permanent?: boolean }) => (
+    <span data-testid="tooltip" data-permanent={permanent ? "true" : undefined}>
+      {children}
+    </span>
   ),
-  Tooltip: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }))
 
 const drone: PictureObject = {
@@ -48,22 +58,79 @@ const droneAlarm: Alarm = {
 }
 const person: PictureObject = { ...drone, id: "a3f9c2e1-2", object_class: "person", sensors: ["tower-s"] }
 
+const alarm = (id: string, object: PictureObject, opened_at_ms = 0): Alarm => ({ ...droneAlarm, id, object_id: object.id, opened_at_ms })
+const AT = 10_000
+type Props = Parameters<typeof ObjectMarkers>[0]
+const show = (props: Partial<Props> = {}) =>
+  render(
+    <ObjectMarkers
+      objects={[drone, person]}
+      alarmed={new Map()}
+      labels={new Map()}
+      nextAlarmId={null}
+      highlightedAlarmId={null}
+      atMs={AT}
+      onHighlight={() => {}}
+      {...props}
+    />,
+  )
+// The drone has alarm 4, the Next up one; the person alarm 5.
+const pinned = (props: Partial<Props> = {}) =>
+  show({
+    alarmed: new Map([
+      [drone.id, { alarm: alarm("a4", drone), look: "unacknowledged" as const }],
+      [person.id, { alarm: alarm("a5", person), look: "acknowledged" as const }],
+    ]),
+    labels: new Map([["a4", 4], ["a5", 5]]),
+    nextAlarmId: "a4",
+    ...props,
+  })
+
 it("draws one marker per object and names every sensor that sees it", () => {
-  render(<ObjectMarkers objects={[drone, person]} alarmed={new Map()} />)
+  show()
   expect(screen.getAllByTestId("marker")).toHaveLength(2)
   expect(screen.getByText(messages.map.object("drone", ["rf-1", "tower-e", "tower-n"]))).toBeInTheDocument()
 })
 
 it("draws each class by its shape", () => {
-  render(<ObjectMarkers objects={[drone, person]} alarmed={new Map()} />)
+  show()
   const [droneMarker, personMarker] = screen.getAllByTestId("marker")
   expect(droneMarker).toHaveAttribute("data-icon", "map-object map-object--drone")
   expect(personMarker).toHaveAttribute("data-icon", "map-object map-object--person")
 })
 
-it("does not draw an alarmed object as a plain object", () => {
-  render(<ObjectMarkers objects={[drone, person]} alarmed={new Map([[drone.id, { alarm: droneAlarm, look: "unacknowledged" }]])} />)
-  expect(screen.getAllByTestId("marker")).toHaveLength(1)
-  expect(screen.getByTestId("marker")).toHaveAttribute("data-icon", "map-object map-object--person")
-  expect(screen.getByTestId("alarmed")).toBeInTheDocument()
+it("draws an alarmed object as a numbered pin", () => {
+  pinned()
+  const [dronePin, personPin] = screen.getAllByTestId("marker")
+  expect(dronePin).toHaveAttribute("data-icon", "alarm-pin alarm-pin--unacknowledged")
+  expect(dronePin).toHaveAttribute("data-html", "4")
+  expect(personPin).toHaveAttribute("data-icon", "alarm-pin alarm-pin--acknowledged")
+  expect(personPin).toHaveAttribute("data-html", "5")
+})
+
+it("shows the Next up pin's label above it, and the others' on hover only", () => {
+  pinned()
+  const [nextTip, otherTip] = screen.getAllByTestId("tooltip")
+  expect(nextTip).toHaveAttribute("data-permanent", "true")
+  expect(nextTip).toHaveTextContent(messages.alarms.pinLabel("drone", "10 s"))
+  expect(otherTip).not.toHaveAttribute("data-permanent")
+  expect(otherTip).toHaveTextContent(messages.alarms.pinLabel("person", "10 s"))
+})
+
+it("rings and labels the highlighted pin", () => {
+  pinned({ highlightedAlarmId: "a5" })
+  const [dronePin, personPin] = screen.getAllByTestId("marker")
+  expect(personPin.dataset.icon).toContain("alarm-pin--ring")
+  expect(dronePin.dataset.icon).not.toContain("alarm-pin--ring")
+  expect(screen.getAllByTestId("tooltip")[1]).toHaveAttribute("data-permanent", "true")
+})
+
+it("highlights the row from the pin", () => {
+  const onHighlight = vi.fn()
+  pinned({ onHighlight })
+  const [dronePin] = screen.getAllByTestId("marker")
+  fireEvent.mouseEnter(dronePin)
+  expect(onHighlight).toHaveBeenLastCalledWith("a4")
+  fireEvent.mouseLeave(dronePin)
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
 })

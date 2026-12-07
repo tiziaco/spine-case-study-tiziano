@@ -278,3 +278,44 @@
   color: var(--fg-muted);
   border-color: var(--fg-muted);
 }
+
+/* Alarm pins: the alarm's number in a disc, above the other objects. A gap of map colour around it keeps it apart
+   from what is under it. */
+.site-map .alarm-pin {
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 0 0 3px var(--map);
+}
+.site-map .alarm-pin--unacknowledged {
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+.site-map .alarm-pin--acknowledged {
+  background: var(--map);
+  border: 2px solid var(--alarm);
+  color: var(--alarm-text);
+}
+.site-map .alarm-pin--ring {
+  outline: 2px solid color-mix(in oklab, var(--alarm) 50%, transparent);
+  outline-offset: 10px;
+}
+/* While an alarm is highlighted, everything else steps back: the other objects and the other pins. */
+.site-map.has-highlight .alarm-pin:not(.alarm-pin--ring) {
+  opacity: 0.35;
+}
+
+/* The label above the Next up and the highlighted pin. */
+.site-map .leaflet-tooltip.alarm-label {
+  background: var(--alarm);
+  color: var(--on-alarm);
+  border: 0;
+  font-weight: 700;
+}
+.site-map .leaflet-tooltip-top.alarm-label::before {
+  border-top-color: var(--alarm);
+}

@@ -4,12 +4,13 @@ import { latLngBounds, type LatLngBounds } from "leaflet"
 import { useMemo } from "react"
 import { MapContainer, ScaleControl } from "react-leaflet"
 
-import type { AlarmMark } from "@/lib/api/alarms"
+import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject, SensorHealth } from "@/lib/api/picture"
 import type { Site } from "@/lib/api/site"
 import type { Highlight } from "@/lib/highlight"
 import { cn } from "@/lib/utils"
 
+import { type MapFocusRequest, MapFocus } from "./map-focus"
 import { ObjectMarkers } from "./object-markers"
 import { SensorMarkers } from "./sensor-markers"
 import { ZoneLayer } from "./zone-layer"
@@ -21,11 +22,27 @@ type SiteMapProps = {
   site: Site
   objects: PictureObject[]
   alarmed: Map<string, AlarmMark>
+  labels: AlarmLabels
+  nextAlarmId: string | null // the Next up alarm: its pin keeps its label
+  atMs: number | null // the clock of the picture on screen: the pins' durations
   sensorStates: SensorHealth[]
   highlight: Highlight // what the list or the sensors popover points at
+  onHighlight: (highlight: Highlight) => void // a pin is hovered
+  focus: MapFocusRequest | null // Show on map
 }
 
-export function SiteMap({ site, objects, alarmed, sensorStates, highlight }: SiteMapProps) {
+export function SiteMap({
+  site,
+  objects,
+  alarmed,
+  labels,
+  nextAlarmId,
+  atMs,
+  sensorStates,
+  highlight,
+  onHighlight,
+  focus,
+}: SiteMapProps) {
   const bounds = useMemo(() => siteBounds(site), [site])
   // `site-map` scopes the map's CSS (globals.css); `has-highlight` dims everything but the highlighted alarm.
   return (
@@ -44,7 +61,16 @@ export function SiteMap({ site, objects, alarmed, sensorStates, highlight }: Sit
           states={sensorStates}
           highlightedId={highlight?.kind === "sensor" ? highlight.id : null}
         />
-        <ObjectMarkers objects={objects} alarmed={alarmed} />
+        <ObjectMarkers
+          objects={objects}
+          alarmed={alarmed}
+          labels={labels}
+          nextAlarmId={nextAlarmId}
+          highlightedAlarmId={highlight?.kind === "alarm" ? highlight.id : null}
+          atMs={atMs}
+          onHighlight={(id) => onHighlight(id === null ? null : { kind: "alarm", id })}
+        />
+        <MapFocus focus={focus} />
       </MapContainer>
     </div>
   )

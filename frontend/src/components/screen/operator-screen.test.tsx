@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
+import type { MapFocusRequest } from "@/components/map/map-focus"
 import { type Site, useSite } from "@/lib/api/site"
+import type { Highlight } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 import { OPERATOR } from "@/lib/operator"
 
@@ -40,14 +42,20 @@ vi.mock("@/components/map/site-map", () => ({
     objects,
     alarmed,
     sensorStates,
+    highlight,
+    focus,
   }: {
     site: Site
     objects: PictureObject[]
     alarmed: Map<string, unknown>
     sensorStates: SensorHealth[]
+    highlight: Highlight
+    focus: MapFocusRequest | null
   }) => (
     <div data-testid="site-map">
       {site.timezone} · {objects.length} objects · {alarmed.size} alarmed
+      <span data-testid="map-highlight">{highlight ? `${highlight.kind}:${highlight.id}` : ""}</span>
+      <span data-testid="map-focus">{focus ? `${focus.lat},${focus.lon}` : ""}</span>
       <span data-testid="map-sensors">
         {sensorStates
           .filter((x) => x.state !== "ok")
@@ -338,6 +346,28 @@ describe("OperatorScreen", () => {
     expect(screen.getByRole("heading", { name: messages.alarms.waiting(1) })).toBeInTheDocument()
     const panel = screen.getByRole("complementary")
     expect(panel.compareDocumentPosition(screen.getByTestId("site-map"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
+  it("highlights the pin while its row is hovered", () => {
+    liveScreen(undefined, [openAlarm], frame(s(700), [drone]))
+    fireEvent.mouseEnter(screen.getByRole("article"))
+    expect(screen.getByTestId("map-highlight")).toHaveTextContent(`alarm:${openAlarm.id}`)
+    fireEvent.mouseLeave(screen.getByRole("article"))
+    expect(screen.getByTestId("map-highlight")).toBeEmptyDOMElement()
+  })
+
+  it("flies to the object from Show on map", () => {
+    const moved = { ...drone, lat: 48.31, lon: 11.91 }
+    liveScreen(undefined, [{ ...openAlarm, lat: 48.2, lon: 11.8 }], frame(s(700), [moved]))
+    fireEvent.click(screen.getByRole("button", { name: messages.alarms.showOnMap }))
+    expect(screen.getByTestId("map-focus")).toHaveTextContent("48.31,11.91")
+  })
+
+  it("flies to the alarm's own position when its object is not in the picture", () => {
+    liveScreen(undefined, [{ ...openAlarm, lat: 48.2, lon: 11.8 }], frame(s(700), [other]))
+    fireEvent.mouseEnter(screen.getByRole("article"))
+    fireEvent.click(screen.getByRole("button", { name: messages.alarms.showOnMap }))
+    expect(screen.getByTestId("map-focus")).toHaveTextContent("48.2,11.8")
   })
 
   it("highlights the object an open alarm points at", () => {

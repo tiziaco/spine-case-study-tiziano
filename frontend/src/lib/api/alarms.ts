@@ -77,12 +77,6 @@ export function upsertAlarm(list: Alarm[] | undefined, alarm: Alarm): Alarm[] | 
   return i === -1 ? [...list, alarm] : list.with(i, { ...alarm, ack: alarm.ack ?? list[i].ack })
 }
 
-// Three groups, each oldest first: unacknowledged (open or closed), acknowledged and open, closed and acknowledged.
-export function sortAlarms(alarms: Alarm[]): Alarm[] {
-  const group = (a: Alarm) => (a.ack === null ? 0 : a.closed_at_ms === null ? 1 : 2)
-  return alarms.toSorted((a, b) => group(a) - group(b) || a.opened_at_ms - b.opened_at_ms)
-}
-
 // The same rule as GET /api/alarms: a closed, acknowledged alarm leaves the list 15 minutes of picture clock
 // after it closed. Applied here too as the clock moves, because no event announces it.
 // With no picture clock yet, keep what the server sent: it filtered on its own clock.

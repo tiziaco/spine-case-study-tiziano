@@ -1,0 +1,97 @@
+import { fireEvent, render, screen } from "@testing-library/react"
+import { toast } from "sonner"
+import { beforeEach, expect, it, vi } from "vitest"
+
+import { type Alarm, useAcknowledgeAlarm } from "@/lib/api/alarms"
+import { messages } from "@/lib/messages"
+import { OPERATOR } from "@/lib/operator"
+import { formatSiteTime } from "@/lib/time"
+
+import { NextUpCard } from "./next-up-card"
+
+vi.mock("@/lib/api/alarms", async (original) => ({
+  ...(await original<typeof import("@/lib/api/alarms")>()),
+  useAcknowledgeAlarm: vi.fn(),
+}))
+vi.mock("sonner", () => ({ toast: { success: vi.fn() } }))
+
+const T0 = 1_792_889_400_000
+const TZ = "Europe/Berlin"
+const open: Alarm = {
+  id: "a3f9c2e1-a5", zone_id: "fuel-store", object_id: "a3f9c2e1-212", object_class: "person",
+  opened_at_ms: T0 + 555_000, last_seen_at_ms: T0 + 626_000, closed_at_ms: null, close_reason: null,
+  sensors: ["tower-e", "tower-n"], lat: 48.31428, lon: 11.92495, ack: null,
+}
+const mutate = vi.fn()
+beforeEach(() => {
+  mutate.mockReset()
+  vi.mocked(useAcknowledgeAlarm).mockReturnValue({ mutate, isPending: false } as unknown as ReturnType<
+    typeof useAcknowledgeAlarm
+  >)
+})
+const show = (props: Partial<Parameters<typeof NextUpCard>[0]> = {}) =>
+  render(
+    <NextUpCard
+      alarm={open}
+      label={4}
+      zoneName="Fuel store"
+      timeZone={TZ}
+      atMs={T0 + 627_000}
+      highlighted={false}
+      onHighlight={() => {}}
+      onShowOnMap={() => {}}
+      {...props}
+    />,
+  )
+
+it("shows the zone, class, entered time in site time and the duration to the picture clock", () => {
+  show()
+  const card = screen.getByRole("article")
+  expect(card).toHaveTextContent("Fuel store")
+  expect(card).toHaveTextContent(messages.alarms.entered("person", "02:59:15 GMT+2"))
+  expect(card).toHaveTextContent("1 min 12 s")
+  expect(card).toHaveTextContent(messages.alarms.seenBy(["tower-e", "tower-n"]))
+  expect(screen.getByLabelText(messages.alarms.label(4))).toHaveTextContent("4")
+})
+
+it("acknowledges as the signed-in operator and toasts", () => {
+  show()
+  fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  const [variables, options] = mutate.mock.calls[0]
+  expect(variables).toEqual({ alarmId: open.id, operator: OPERATOR })
+  options.onSuccess()
+  expect(toast.success).toHaveBeenCalledWith(messages.alarms.acknowledged)
+})
+
+it("shows the alarm on the map from its own button", () => {
+  const onShowOnMap = vi.fn()
+  show({ onShowOnMap })
+  fireEvent.click(screen.getByRole("button", { name: messages.alarms.showOnMap }))
+  expect(onShowOnMap).toHaveBeenCalledWith(open)
+  expect(mutate).not.toHaveBeenCalled()
+})
+
+it("highlights its pin while hovered or focused", () => {
+  const onHighlight = vi.fn()
+  show({ onHighlight })
+  const card = screen.getByRole("article")
+  fireEvent.mouseEnter(card)
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id)
+  fireEvent.mouseLeave(card)
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+  fireEvent.focus(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(onHighlight).toHaveBeenLastCalledWith(open.id)
+  fireEvent.blur(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+})
+
+it("shows a closed, unacknowledged alarm's reason and time, not a running duration", () => {
+  const closedAt = open.opened_at_ms + 22_000
+  show({ alarm: { ...open, closed_at_ms: closedAt, close_reason: "left" }, atMs: open.opened_at_ms + 300_000 })
+  const card = screen.getByRole("article")
+  expect(card).toHaveTextContent(messages.alarms.closedAt("left", formatSiteTime(closedAt, TZ)))
+  expect(card).toHaveTextContent("22 s")
+  expect(card).not.toHaveTextContent("5 min 0 s")
+  expect(card).not.toHaveTextContent(messages.alarms.unacknowledged)
+  expect(screen.getByRole("button", { name: messages.alarms.acknowledge })).toBeEnabled()
+})

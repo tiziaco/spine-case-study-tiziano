@@ -5,7 +5,8 @@ export function OperatorScreenSkeleton() {
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto] gap-2 p-2">
       <Skeleton className="h-10" />
-      <div className="grid grid-cols-[1fr_24rem] gap-2">
+      {/* The screen's columns: alarm panel, then map. */}
+      <div className="grid grid-cols-[26rem_1fr] gap-2">
         <Skeleton />
         <Skeleton />
       </div>

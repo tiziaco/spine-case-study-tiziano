@@ -6,7 +6,6 @@ import {
   alarmedObjects,
   assignLabels,
   queueGroups,
-  sortAlarms,
   upsertAlarm,
   visibleAlarms,
 } from "./alarms"
@@ -47,21 +46,6 @@ describe("upsertAlarm", () => {
   })
   it("leaves an unloaded list alone: the first fetch brings the alarm", () => {
     expect(upsertAlarm(undefined, alarm({ id: "a" }))).toBeUndefined()
-  })
-})
-
-describe("sortAlarms", () => {
-  it("puts unacknowledged first, then acknowledged and open, then closed and acknowledged, each oldest first", () => {
-    const input = [
-      alarm({ id: "closed-acked", opened_at_ms: 100, closed_at_ms: 200, ack }),
-      alarm({ id: "open-acked", opened_at_ms: 500, ack }),
-      alarm({ id: "open-late", opened_at_ms: 3000 }),
-      alarm({ id: "open-early", opened_at_ms: 2000 }),
-      alarm({ id: "closed-unacked", opened_at_ms: 1000, closed_at_ms: 1500 }),
-    ]
-    const ids = sortAlarms(input).map((a) => a.id)
-    expect(ids).toEqual(["closed-unacked", "open-early", "open-late", "open-acked", "closed-acked"])
-    expect(input[0].id).toBe("closed-acked") // the input is not reordered
   })
 })
 

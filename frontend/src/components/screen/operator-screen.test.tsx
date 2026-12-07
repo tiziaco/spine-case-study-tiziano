@@ -160,12 +160,10 @@ describe("OperatorScreen", () => {
   })
   it("keeps the alarm list live in review", () => {
     liveScreen(frame(s(140), [drone]), [{ ...first, closed_at_ms: null, close_reason: null }])
-    const row = "since 02:52:11 GMT+2 · 9 min 29 s" // to the live clock, 700 s in
-    expect(screen.getByText(row)).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: messages.alarms.title })).toBeInTheDocument()
+    const duration = "9 min 29 s" // to the live clock, 700 s in
+    expect(screen.getByRole("article")).toHaveTextContent(duration)
     review(s(140))
-    expect(screen.getByText(row)).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: messages.alarms.titleLive })).toBeInTheDocument()
+    expect(screen.getByRole("article")).toHaveTextContent(duration)
   })
   it("marks objects as of the picture on screen", () => {
     liveScreen(frame(s(140), [drone]), [first]) // T is 160 s, in a feed gap: the picture is from 140 s
@@ -330,6 +328,16 @@ describe("OperatorScreen", () => {
     mockAlarms({ isPending: false, data: [] })
     render(<OperatorScreen />)
     expect(screen.getByText(messages.alarms.none)).toBeInTheDocument()
+  })
+
+  it("shows the oldest unacknowledged alarm as Next up, in the panel left of the map", () => {
+    const newer: Alarm = { ...openAlarm, id: "a3f9c2e1-a2", zone_id: "fuel-store", opened_at_ms: 5000 }
+    liveScreen(undefined, [newer, openAlarm])
+    expect(screen.getByRole("heading", { name: messages.alarms.nextUp })).toBeInTheDocument()
+    expect(screen.getByRole("article")).toHaveTextContent("restricted-core")
+    expect(screen.getByRole("heading", { name: messages.alarms.waiting(1) })).toBeInTheDocument()
+    const panel = screen.getByRole("complementary")
+    expect(panel.compareDocumentPosition(screen.getByTestId("site-map"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it("highlights the object an open alarm points at", () => {

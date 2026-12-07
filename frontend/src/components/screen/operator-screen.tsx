@@ -2,7 +2,7 @@ import { useMemo, useState } from "react"
 
 import { TopBar } from "@/components/screen/top-bar"
 
-import { AlarmList } from "@/components/alarms/alarm-list"
+import { AlarmQueue } from "@/components/alarms/alarm-queue"
 import { ConnectionBanner, useConnectionProblem } from "@/components/connection/connection-banner"
 import { ConnectionPill, connectionState } from "@/components/connection/connection-pill"
 import { SiteMap } from "@/components/map/site-map"
@@ -11,7 +11,7 @@ import { ModeChip } from "@/components/timeline/mode-chip"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
+import { type Alarm, alarmedObjects, queueGroups, useAlarmLabels, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import {
   type PictureObject,
@@ -56,7 +56,10 @@ export function OperatorScreen() {
     () => alarmedObjects(alarms.data ?? NO_ALARMS, reviewAtMs === null ? null : (shown?.at_ms ?? reviewAtMs)),
     [alarms.data, reviewAtMs, shown?.at_ms],
   )
-  const [, setHighlight] = useState<Highlight>(null) // read by the alarm panel and the map (next tasks)
+  const [highlight, setHighlight] = useState<Highlight>(null)
+  // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.
+  const labels = useAlarmLabels(alarms.data)
+  const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)
   const timeZone = site.data?.timezone ?? null
 
   return (
@@ -75,7 +78,18 @@ export function OperatorScreen() {
           />
         }
       />
-      <main className="grid min-h-0 grid-cols-[1fr_24rem]">
+      <main className="grid min-h-0 grid-cols-[26rem_1fr]">
+        <aside className="min-h-0 overflow-y-auto border-r border-line bg-surface p-4">
+          <AlarmQueue
+            groups={groups}
+            site={site.data}
+            atMs={live.data?.at_ms ?? null}
+            labels={labels}
+            highlightedAlarmId={highlight?.kind === "alarm" ? highlight.id : null}
+            onHighlight={(id) => setHighlight(id === null ? null : { kind: "alarm", id })}
+            onShowOnMap={() => {}}
+          />
+        </aside>
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}
         <section className="relative isolate min-h-0">
           <div className="absolute inset-0">
@@ -117,14 +131,6 @@ export function OperatorScreen() {
             </div>
           </div>
         </section>
-        <aside className="flex min-h-0 flex-col border-l">
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            <h2 className="mb-2 font-heading font-semibold">
-              {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}
-            </h2>
-            <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} />
-          </div>
-        </aside>
       </main>
       {/* The same height before the site has loaded, so the map does not jump. */}
       <footer className="min-h-16 border-t px-4 pt-4">

@@ -1,0 +1,129 @@
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { beforeEach, expect, it, vi } from "vitest"
+
+import { type Alarm, type AlarmLabels, queueGroups, useAcknowledgeAlarm } from "@/lib/api/alarms"
+import type { Site } from "@/lib/api/site"
+import { messages } from "@/lib/messages"
+
+import { AlarmQueue } from "./alarm-queue"
+
+vi.mock("@/lib/api/alarms", async (original) => ({
+  ...(await original<typeof import("@/lib/api/alarms")>()),
+  useAcknowledgeAlarm: vi.fn(),
+}))
+vi.mock("sonner", () => ({ toast: { success: vi.fn() } }))
+
+const T0 = 1_792_889_400_000
+const site: Site = {
+  timezone: "Europe/Berlin",
+  zones: ["Fuel store", "Restricted core", "Gate", "Yard", "Depot"].map((name, i) => ({
+    id: `z${i}`,
+    name,
+    alarm_classes: ["person"],
+    buffer_m: 0,
+    geometry: { type: "Polygon", coordinates: [] },
+    buffer_geometry: null,
+  })),
+  sensors: [],
+}
+const base: Alarm = {
+  id: "x", zone_id: "z0", object_id: "o", object_class: "person",
+  opened_at_ms: T0, last_seen_at_ms: T0, closed_at_ms: null, close_reason: null,
+  sensors: ["tower-e"], lat: 48.31, lon: 11.92, ack: null,
+}
+const ack = { operator: "Tiziano", acked_at: "2026-10-25T01:11:00Z", acked_at_ms: T0 + 60_000 }
+const at = T0 + 600_000
+const u1: Alarm = { ...base, id: "u1", zone_id: "z0", opened_at_ms: T0 + 10_000, closed_at_ms: T0 + 30_000, close_reason: "left" }
+const u2: Alarm = { ...base, id: "u2", zone_id: "z1", opened_at_ms: T0 + 20_000 }
+const h: Alarm = { ...base, id: "h", zone_id: "z2", opened_at_ms: T0 + 5_000, ack }
+const c1: Alarm = { ...base, id: "c1", zone_id: "z3", opened_at_ms: T0 + 1_000, closed_at_ms: T0 + 40_000, close_reason: "lost", ack }
+const c2: Alarm = { ...base, id: "c2", zone_id: "z4", opened_at_ms: T0 + 2_000, closed_at_ms: T0 + 50_000, close_reason: "left", ack }
+const all = [c1, h, u2, c2, u1]
+const LABELS: AlarmLabels = new Map([["c1", 1], ["c2", 2], ["h", 3], ["u1", 4], ["u2", 5]])
+
+beforeEach(() => {
+  vi.mocked(useAcknowledgeAlarm).mockReturnValue({ mutate: vi.fn(), isPending: false } as unknown as ReturnType<
+    typeof useAcknowledgeAlarm
+  >)
+})
+const show = (alarms: Alarm[] | undefined, props: Partial<Parameters<typeof AlarmQueue>[0]> = {}) =>
+  render(
+    <AlarmQueue
+      groups={alarms && queueGroups(alarms, at)}
+      site={site}
+      atMs={at}
+      labels={LABELS}
+      highlightedAlarmId={null}
+      onHighlight={() => {}}
+      onShowOnMap={() => {}}
+      {...props}
+    />,
+  )
+const section = (heading: string) => screen.getByRole("heading", { name: heading }).closest("section")!
+
+it("shows a skeleton while the alarms load", () => {
+  const { container } = show(undefined)
+  expect(container.querySelector('[data-slot="skeleton"]')).toBeInTheDocument()
+  expect(screen.queryByRole("article")).not.toBeInTheDocument()
+})
+
+it("says there is nothing to acknowledge, and no alarms at all", () => {
+  show([])
+  expect(screen.getByText(messages.alarms.nothingToAck)).toBeInTheDocument()
+  expect(screen.getByText(messages.alarms.none)).toBeInTheDocument()
+})
+
+it("puts the oldest unacknowledged alarm in the card and the rest under Waiting", () => {
+  show(all)
+  expect(screen.getByRole("heading", { name: messages.alarms.nextUp })).toBeInTheDocument()
+  expect(screen.getByRole("article")).toHaveTextContent("Fuel store")
+  const waiting = section(messages.alarms.waiting(1))
+  expect(within(waiting).getAllByRole("listitem")).toHaveLength(1)
+  expect(waiting).toHaveTextContent("Restricted core")
+  expect(within(waiting).getByRole("button", { name: messages.alarms.ack })).toBeInTheDocument()
+})
+
+it("lists acknowledged open alarms under In hand, without an Ack button", () => {
+  show(all)
+  const inHand = section(messages.alarms.inHand(1))
+  expect(inHand).toHaveTextContent("Gate")
+  expect(inHand).toHaveTextContent("acknowledged by Tiziano at 02:51:00 GMT+2")
+  expect(within(inHand).queryByRole("button")).not.toBeInTheDocument()
+})
+
+it("says what In hand is for while it is empty", () => {
+  show([u1])
+  expect(section(messages.alarms.inHand(0))).toHaveTextContent(messages.alarms.inHandEmpty)
+})
+
+it("folds closed alarms, newest first, under one button", () => {
+  show(all)
+  expect(screen.queryByText("Depot")).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: messages.alarms.closedGroup(2) }))
+  const rows = screen.getAllByRole("listitem").filter((li) => li.dataset.group === "closed")
+  expect(rows.map((li) => li.dataset.alarm)).toEqual(["c2", "c1"])
+  expect(rows[1]).toHaveTextContent("lost at 02:50:40 GMT+2")
+})
+
+it("numbers rows with their labels", () => {
+  show(all)
+  expect(screen.getByLabelText(messages.alarms.label(4))).toHaveTextContent("4")
+  expect(screen.getByLabelText(messages.alarms.label(5))).toHaveTextContent("5")
+})
+
+it("marks the highlighted row, and highlights from a row", () => {
+  const onHighlight = vi.fn()
+  show(all, { highlightedAlarmId: "u2", onHighlight })
+  const row = within(section(messages.alarms.waiting(1))).getByRole("listitem")
+  expect(row).toHaveAttribute("data-highlighted", "true")
+  expect(screen.getByRole("article")).toHaveAttribute("data-highlighted", "false")
+  fireEvent.mouseEnter(row)
+  expect(onHighlight).toHaveBeenLastCalledWith("u2")
+  fireEvent.mouseLeave(row)
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+})
+
+it("shows a zone missing from the site by its id", () => {
+  show([{ ...u1, zone_id: "old-zone" }])
+  expect(screen.getByRole("article")).toHaveTextContent("old-zone")
+})

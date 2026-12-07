@@ -4,6 +4,7 @@ import { useState } from "react"
 import { HISTORY_WINDOW_MS } from "@/lib/time"
 
 import { apiFetch, retryLive } from "./fetcher"
+import type { TimelineRange } from "./picture"
 import type { ObjectClass } from "./site"
 
 // Mirrors app/schemas/alarm.py field for field.
@@ -150,4 +151,31 @@ export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string
     if (wins) marks.set(a.object_id, mark)
   }
   return marks
+}
+
+// An alarm on the timeline: from its opened time to its closed time (or the right end while open), in one of
+// three lanes.
+export type AlarmSpan = { alarmId: string; label: number; startMs: number; endMs: number; open: boolean; lane: 0 | 1 | 2 }
+
+// The numbered alarms that overlap the range, clipped to it. Lanes: each span takes the first lane whose last span
+// has ended; with none free it shares the third, so the bar never grows.
+export function alarmSpans(alarms: Alarm[], range: TimelineRange, labels: AlarmLabels): AlarmSpan[] {
+  const spans = alarms
+    .filter((a) => labels.has(a.id) && a.opened_at_ms <= range.toMs && (a.closed_at_ms ?? range.toMs) > range.fromMs)
+    .map((a) => ({
+      alarmId: a.id,
+      label: labels.get(a.id)!,
+      startMs: Math.max(a.opened_at_ms, range.fromMs),
+      endMs: Math.min(a.closed_at_ms ?? range.toMs, range.toMs),
+      open: a.closed_at_ms === null,
+      lane: 0 as AlarmSpan["lane"],
+    }))
+    .sort((a, b) => a.startMs - b.startMs || a.label - b.label)
+  const ends = [-Infinity, -Infinity, -Infinity]
+  for (const span of spans) {
+    const free = ends.findIndex((end) => end <= span.startMs)
+    span.lane = (free === -1 ? 2 : free) as AlarmSpan["lane"]
+    ends[span.lane] = Math.max(ends[span.lane], span.endMs)
+  }
+  return spans
 }

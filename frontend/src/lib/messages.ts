@@ -67,9 +67,10 @@ export const messages = {
     signedIn: (name: string) => `Signed in as ${name}`,
   },
   timeline: {
-    live: (time: string) => `Live · ${time}`,
+    live: "Live", // the time is in the mode pill
   },
   review: {
+    tag: "Review",
     backToLive: "Back to live",
     at: (time: string) => `Review · picture from ${time}`,
     ago: (duration: string) => `${duration} ago`,

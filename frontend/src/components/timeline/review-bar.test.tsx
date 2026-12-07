@@ -37,6 +37,10 @@ describe("ReviewBar", () => {
     show(props)
     expect(screen.getByRole("status").textContent).toBe(text)
   })
+  it("is framed in the review blue", () => {
+    show({})
+    expect(screen.getByRole("status").parentElement).toHaveClass("border-review")
+  })
   it("has the one button back to live", () => {
     show({})
     fireEvent.click(screen.getByRole("button", { name: "Back to live" }))

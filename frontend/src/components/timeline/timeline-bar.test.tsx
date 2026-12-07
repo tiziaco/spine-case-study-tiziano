@@ -1,5 +1,8 @@
-import { act, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import type { AlarmSpan } from "@/lib/api/alarms"
+import { messages } from "@/lib/messages"
 
 import { TimelineBar } from "./timeline-bar"
 
@@ -24,7 +27,7 @@ const T0 = 1_792_889_400_000
 const RANGE = { fromMs: T0, toMs: T0 + 700_000 }
 const onReview = vi.fn()
 const bar = (props: Partial<Parameters<typeof TimelineBar>[0]> = {}) => (
-  <TimelineBar range={RANGE} reviewAtMs={null} timeZone="Europe/Berlin" onReview={onReview} {...props} />
+  <TimelineBar range={RANGE} spans={[]} reviewAtMs={null} timeZone="Europe/Berlin" onReview={onReview} {...props} />
 )
 const move = (ms: number) => act(() => slider.props!.onValueChange([ms]))
 const release = () => act(() => slider.props!.onValueCommitted(slider.props!.value))
@@ -93,7 +96,31 @@ describe("TimelineBar", () => {
     render(bar({ range: { fromMs: T0 + 599_000, toMs: T0 + 700_000 }, reviewAtMs: T0 + 600_000 }))
     expect(screen.getByText("02:59:59 GMT+2")).toBeInTheDocument() // the left end, 599 s in
     expect(screen.getByText("02:00:00 GMT+1")).toBeInTheDocument() // T, one second later
-    expect(screen.getByText("Live · 02:01:40 GMT+1")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: messages.timeline.live })).toBeInTheDocument() // the right end
+  })
+  it("draws each alarm span in its lane with its number", () => {
+    const spans: AlarmSpan[] = [
+      { alarmId: "a", label: 4, startMs: T0, endMs: T0 + 350_000, open: false, lane: 0 },
+      { alarmId: "b", label: 5, startMs: T0 + 100_000, endMs: T0 + 700_000, open: true, lane: 1 },
+    ]
+    render(bar({ spans }))
+    const drawn = screen.getAllByTestId("alarm-span")
+    expect(drawn.map((el) => [el.dataset.lane, el.textContent])).toEqual([["0", "4"], ["1", "5"]])
+    expect(drawn[0].firstElementChild).toHaveClass("bg-fg-muted") // closed
+    expect(drawn[1].firstElementChild).toHaveClass("bg-alarm") // open
+  })
+  it("draws no spans with no range", () => {
+    const spans: AlarmSpan[] = [{ alarmId: "a", label: 4, startMs: T0, endMs: T0 + 1000, open: true, lane: 0 }]
+    render(bar({ range: null, spans }))
+    expect(screen.queryByTestId("alarm-span")).not.toBeInTheDocument()
+  })
+  it("goes back to live from the Live button, dropping a pending send", () => {
+    render(bar({ reviewAtMs: T0 + 131_000 }))
+    move(T0 + 200_000)
+    fireEvent.click(screen.getByRole("button", { name: messages.timeline.live }))
+    expect(onReview).toHaveBeenLastCalledWith(null)
+    wait(1000)
+    expect(onReview).toHaveBeenCalledTimes(1)
   })
   it("is disabled with no range", () => {
     render(bar({ range: null }))

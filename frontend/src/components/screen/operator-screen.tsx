@@ -12,7 +12,7 @@ import { ModeChip } from "@/components/timeline/mode-chip"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Skeleton } from "@/components/ui/skeleton"
-import { type Alarm, alarmedObjects, queueGroups, useAlarmLabels, useAlarms } from "@/lib/api/alarms"
+import { type Alarm, type AlarmSpan, alarmedObjects, alarmSpans, queueGroups, useAlarmLabels, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import {
   type PictureObject,
@@ -30,6 +30,7 @@ import { messages } from "@/lib/messages"
 const NO_OBJECTS: PictureObject[] = []
 const NO_ALARMS: Alarm[] = []
 const NO_SENSORS: SensorHealth[] = []
+const NO_SPANS: AlarmSpan[] = []
 
 // The one screen: top bar (mode, connection and sensors pills), map | alarm panel, timeline bar, connection banner.
 // It owns the alarm list, because the map needs the same data, and the highlight, shared by the list, the sensors
@@ -61,6 +62,7 @@ export function OperatorScreen() {
   // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.
   const labels = useAlarmLabels(alarms.data)
   const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)
+  const range = timelineRange(live.data)
   const [focus, setFocus] = useState<MapFocusRequest | null>(null)
   // Show on map: to the object in the picture on screen, or to where the alarm last saw it when the object is not
   // there (lost, or not there yet at T).
@@ -123,9 +125,13 @@ export function OperatorScreen() {
               />
             )}
           </div>
-          {/* Review: an amber frame over the map, above Leaflet's panes, letting the map take the pointer. */}
+          {/* Out of date while the banner shows: an amber hatch over the map, under the frame and the banner. */}
+          {problem !== null && (
+            <div data-testid="stale-hatch" className="stale-hatch pointer-events-none absolute inset-0 z-[1050]" />
+          )}
+          {/* Review: a blue frame over the map, above Leaflet's panes, letting the map take the pointer. */}
           {reviewAtMs !== null && (
-            <div className="pointer-events-none absolute inset-0 z-[1100] border-4 border-amber-500" />
+            <div data-testid="review-frame" className="pointer-events-none absolute inset-0 z-[1100] border-4 border-review" />
           )}
           {/* Above Leaflet's panes and controls (z-index up to 1000). */}
           <div className="pointer-events-none absolute inset-x-4 top-4 z-[1100] flex justify-center">
@@ -150,7 +156,8 @@ export function OperatorScreen() {
       <footer className="min-h-16 border-t px-4 pt-4">
         {site.isSuccess && (
           <TimelineBar
-            range={timelineRange(live.data)}
+            range={range}
+            spans={range === null ? NO_SPANS : alarmSpans(alarms.data ?? NO_ALARMS, range, labels)}
             reviewAtMs={reviewAtMs}
             timeZone={site.data.timezone}
             onReview={setReviewAtMs}

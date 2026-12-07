@@ -319,3 +319,12 @@
 .site-map .leaflet-tooltip-top.alarm-label::before {
   border-top-color: var(--alarm);
 }
+
+/* Over the map while the connection banner shows: the picture is out of date. */
+.stale-hatch {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 10px,
+    color-mix(in oklab, var(--caution) 8%, transparent) 10px 20px
+  );
+}

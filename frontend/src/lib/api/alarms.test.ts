@@ -4,6 +4,7 @@ import {
   type Ack,
   type Alarm,
   alarmedObjects,
+  alarmSpans,
   assignLabels,
   queueGroups,
   upsertAlarm,
@@ -169,5 +170,40 @@ describe("queueGroups", () => {
 
   it("leaves out closed, acknowledged alarms after 15 minutes of picture clock", () => {
     expect(queueGroups(list, 50_000 + 15 * 60_000 + 1).closed).toEqual([])
+  })
+})
+
+describe("alarmSpans", () => {
+  const range = { fromMs: 0, toMs: 100_000 }
+  const span = (id: string, opened_at_ms: number, closed_at_ms: number | null) =>
+    alarm({ id, opened_at_ms, closed_at_ms, close_reason: closed_at_ms === null ? null : "left" })
+  const numbered = (...ids: string[]) => new Map(ids.map((id, i) => [id, i + 1]))
+
+  it("clips spans to the range and runs open ones to its end", () => {
+    const spans = alarmSpans([span("a", -5_000, 10_000), span("b", 90_000, null)], range, numbered("a", "b"))
+    expect(spans).toEqual([
+      { alarmId: "a", label: 1, startMs: 0, endMs: 10_000, open: false, lane: 0 },
+      { alarmId: "b", label: 2, startMs: 90_000, endMs: 100_000, open: true, lane: 0 },
+    ])
+  })
+
+  it("leaves out alarms that ended before the range or have no number", () => {
+    const spans = alarmSpans([span("a", -20_000, -1_000), span("b", -20_000, 0), span("c", 10_000, null)], range, numbered("a", "b"))
+    expect(spans).toEqual([])
+  })
+
+  it("reuses a lane once its last span has ended", () => {
+    const spans = alarmSpans([span("a", 0, 10_000), span("b", 20_000, 30_000)], range, numbered("a", "b"))
+    expect(spans.map((s) => s.lane)).toEqual([0, 0])
+  })
+
+  it("puts overlapping spans in the next free lane", () => {
+    const spans = alarmSpans([span("b", 10_000, 60_000), span("a", 0, 50_000)], range, numbered("a", "b"))
+    expect(spans.map((s) => [s.alarmId, s.lane])).toEqual([["a", 0], ["b", 1]])
+  })
+
+  it("puts a span with no free lane in the third", () => {
+    const four = ["a", "b", "c", "d"].map((id) => span(id, 10_000, 40_000))
+    expect(alarmSpans(four, range, numbered("a", "b", "c", "d")).map((s) => s.lane)).toEqual([0, 1, 2, 2])
   })
 })

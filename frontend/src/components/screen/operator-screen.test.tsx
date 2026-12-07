@@ -384,6 +384,21 @@ describe("OperatorScreen", () => {
     expect(screen.getByText(OPERATOR)).toHaveAttribute("title", messages.operator.signedIn(OPERATOR))
   })
 
+  it("frames the map in blue in review", () => {
+    liveScreen(frame(s(140), [drone]))
+    expect(screen.queryByTestId("review-frame")).not.toBeInTheDocument()
+    review(s(140))
+    expect(screen.getByTestId("review-frame")).toHaveClass("border-review")
+  })
+
+  it("hatches the map while the connection banner shows", () => {
+    const { rerender } = liveScreen(undefined)
+    expect(screen.queryByTestId("stale-hatch")).not.toBeInTheDocument()
+    mockStream("reconnecting")
+    rerender(<OperatorScreen />)
+    expect(screen.getByTestId("stale-hatch")).toBeInTheDocument()
+  })
+
   it("shows the connection banner while reconnecting", () => {
     mockStream("reconnecting")
     render(<OperatorScreen />)

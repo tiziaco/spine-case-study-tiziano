@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -34,8 +35,10 @@ export function useConnectionProblem(
 export function ConnectionBanner({ problem }: { problem: string | null }) {
   if (problem === null) return null
   return (
-    <Alert variant="destructive" className="border-destructive/50 shadow-md">
-      <AlertDescription>{problem}</AlertDescription>
+    // Amber: degraded. Red stays for alarms to act on.
+    <Alert className="border-caution/60 bg-surface text-fg shadow-md">
+      <TriangleAlert className="text-caution" />
+      <AlertDescription className="text-fg">{problem}</AlertDescription>
     </Alert>
   )
 }

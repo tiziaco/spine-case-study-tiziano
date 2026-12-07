@@ -42,8 +42,9 @@ from app.pipeline.zones import Zone
 
 # A ts further ahead of the picture clock than this is a broken sensor clock, not a gap in the feed: a feed
 # silent for longer than the 10 s read timeout (runtime/ingest.py) reconnects, and that resets the clock. Normal
-# skew is ~2 s (rf-2, #2). Dropped and counted, so one bad ts can never carry the clock away. The same distance is
-# how close the sensors' times must be to start the clock.
+# skew is ~2 s (rf-2, #2). Dropped and counted, so one bad ts can never carry the clock further than this. A ts
+# ahead by less still moves it, and the picture stands still until the other sensors catch up (DECISIONS.md, "What I
+# did not verify"). The same distance is how close the sensors' times must be to start the clock.
 MAX_AHEAD_MS = 60_000
 
 

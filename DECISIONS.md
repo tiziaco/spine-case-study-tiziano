@@ -45,7 +45,7 @@ On the recording 906 tracks become 470 objects, and all 7 drones and all 76 peop
 
 "Live" and "the last 15 minutes" need a "now". The six sensor clocks do not agree, and a recording cannot use the server clock: its timestamps are in another month, and at `--speed 10` it runs ten times faster.
 
-**Decision.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used, and its timestamps never move the clock. Zones and alarms are checked once per second of this clock. One broken sensor clock cannot carry it away: a timestamp more than 60 s ahead is dropped, and the clock only starts once two trusted sensors agree within 60 s.
+**Decision.** "Now" is the latest timestamp received from a sensor with a trusted clock. `rf-2` is named untrusted in a setting: its detections are used, and its timestamps never move the clock. Zones and alarms are checked once per second of this clock. One broken sensor clock cannot carry it far: a timestamp more than 60 s ahead is dropped, and the clock only starts once two trusted sensors agree within 60 s.
 
 **Why.** `sensors.json` marks `rf-2`'s clock "not verified", and the data agrees: it runs 2–3 s ahead of the others. With `rf-2` moving the clock, the clock stood still on 354 of 1,197 one-second reads and jumped 2 s on 352. Without it, the clock advanced by about 1 s on all 1,197. Checking in feed time also gives the same alarms at any replay speed and in tests.
 
@@ -202,7 +202,7 @@ Only tests with constructed inputs cover these.
 
 ### Before a real deployment
 
-- **The clock.** "Now" should be the server clock synced to the site's PTP source, with each sensor's offset measured against it. Here the untrusted sensor is named by hand, and a tower clock drifting by less than 60 s would go unnoticed. `acked_at`, the audit record, is the server's wall clock and needs the same sync on an offline site.
+- **The clock.** "Now" should be the server clock synced to the site's PTP source, with each sensor's offset measured against it. Here the untrusted sensor is named by hand, and a tower clock drifting by less than 60 s would go unnoticed. Worse, one timestamp up to 60 s ahead from a trusted sensor blinds the picture for that long ("Which clock drives the picture"). Two sensors have to agree to start the clock, and the same rule should hold for every advance: the clock as the second-latest trusted time, so no sensor moves it alone. Not built. `acked_at`, the audit record, is the server's wall clock and needs the same sync on an offline site.
 - **Operator identity.** There is no login: the UI opens as a fixed demo user (`lib/operator.ts`), and the backend trusts the name sent with each ack. A real site needs authentication that works offline, with the operator taken from the session.
 - **Downtime.** An intruder who leaves while the system is down leaves an "interrupted" alarm and no record of leaving.
 - **Coverage.** "No zone goes unwatched" uses the nominal ranges in `sensors.json`. I did not check terrain or line of sight.

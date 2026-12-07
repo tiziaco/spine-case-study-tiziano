@@ -127,3 +127,31 @@ it("shows a zone missing from the site by its id", () => {
   show([{ ...u1, zone_id: "old-zone" }])
   expect(screen.getByRole("article")).toHaveTextContent("old-zone")
 })
+
+it("clears the highlight when the hovered card's alarm is acknowledged and another takes the card", () => {
+  const onHighlight = vi.fn()
+  const { rerender } = show([u1, u2], { onHighlight })
+  fireEvent.mouseEnter(screen.getByRole("article"))
+  expect(onHighlight).toHaveBeenLastCalledWith("u1")
+  const acked = { ...u1, ack } // u1 acknowledged: it is closed, so it goes to Closed; u2 takes the card
+  rerender(
+    <AlarmQueue
+      groups={queueGroups([acked, u2], at)}
+      site={site}
+      atMs={at}
+      labels={LABELS}
+      highlightedAlarmId="u1"
+      onHighlight={onHighlight}
+      onShowOnMap={() => {}}
+    />,
+  )
+  expect(screen.getByRole("article")).toHaveTextContent("Restricted core")
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+})
+
+it("keeps its Ack button red in every state of the outline button", () => {
+  show(all)
+  const ackButton = within(section(messages.alarms.waiting(1))).getByRole("button", { name: messages.alarms.ack })
+  for (const cls of ["text-alarm-text", "hover:text-alarm-text", "dark:border-alarm/60"]) expect(ackButton).toHaveClass(cls)
+  for (const cls of ["hover:text-foreground", "dark:border-input"]) expect(ackButton).not.toHaveClass(cls)
+})

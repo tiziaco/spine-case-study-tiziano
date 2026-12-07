@@ -10,6 +10,7 @@ export const messages = {
   status: {
     connecting: "Connecting…",
     connected: "Feed connected",
+    stale: "No new data",
     unreachable: "Server unreachable",
   },
   map: {

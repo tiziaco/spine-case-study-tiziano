@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button"
 import type { Alarm } from "@/lib/api/alarms"
+import { useHighlightWhileActive } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
@@ -22,6 +23,7 @@ type QueueRowProps = {
 // why and when.
 export function QueueRow({ alarm, label, zoneName, timeZone, atMs, highlighted, onHighlight, group }: QueueRowProps) {
   const { acknowledge, isPending } = useAcknowledge(alarm)
+  const highlightHandlers = useHighlightWhileActive(alarm.id, onHighlight)
   const time = (ms: number) => formatSiteTime(ms, timeZone)
   const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms
   return (
@@ -30,10 +32,7 @@ export function QueueRow({ alarm, label, zoneName, timeZone, atMs, highlighted, 
       data-group={group}
       data-highlighted={highlighted}
       className={cn("space-y-0.5 rounded-lg bg-raised px-3 py-2 text-sm", highlighted && "ring-1 ring-alarm/60")}
-      onMouseEnter={() => onHighlight(alarm.id)}
-      onMouseLeave={() => onHighlight(null)}
-      onFocus={() => onHighlight(alarm.id)}
-      onBlur={() => onHighlight(null)}
+      {...highlightHandlers}
     >
       <div className="flex items-center gap-2.5">
         <AlarmBadge label={label} tone={badgeTone(alarm)} size="sm" />
@@ -45,7 +44,14 @@ export function QueueRow({ alarm, label, zoneName, timeZone, atMs, highlighted, 
         </div>
         <span className="font-mono text-fg-muted tabular-nums">{formatDuration(alarm.opened_at_ms, untilMs)}</span>
         {alarm.ack === null && (
-          <Button size="sm" variant="outline" className="border-alarm/60 text-alarm-text" disabled={isPending} onClick={acknowledge}>
+          // The outline variant's hover and dark classes would grey it: each is overridden.
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-alarm/60 text-alarm-text hover:text-alarm-text dark:border-alarm/60"
+            disabled={isPending}
+            onClick={acknowledge}
+          >
             {messages.alarms.ack}
           </Button>
         )}

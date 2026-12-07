@@ -3,13 +3,14 @@ import type { ConnectionStatus } from "@/lib/api/events"
 import { messages } from "@/lib/messages"
 import { cn } from "@/lib/utils"
 
-export type Connection = "connecting" | "connected" | "unreachable"
+export type Connection = "connecting" | "connected" | "stale" | "unreachable"
 
 // What the header says about this screen's link to the server. The event stream decides: it is the one sign that
 // data reaches the screen, and it reconnects by itself. Before it is tried, a site read that keeps failing already
 // means the server is unreachable (the stream opens only once the site has loaded).
-export function connectionState(stream: ConnectionStatus, siteFailed: boolean): Connection {
-  if (stream === "live") return "connected"
+// `stale`: connected, but no new picture for a while (the stale banner shows): the screen is not up to date.
+export function connectionState(stream: ConnectionStatus, siteFailed: boolean, stale: boolean): Connection {
+  if (stream === "live") return stale ? "stale" : "connected"
   if (stream === "reconnecting" || siteFailed) return "unreachable"
   return "connecting"
 }
@@ -17,6 +18,7 @@ export function connectionState(stream: ConnectionStatus, siteFailed: boolean): 
 const DOT: Record<Connection, string> = {
   connecting: "border border-fg-muted",
   connected: "bg-ok",
+  stale: "bg-caution",
   unreachable: "bg-caution", // the connection banner's amber: degraded
 }
 
@@ -31,7 +33,7 @@ export function ConnectionPill({ state, beatAt }: { state: Connection; beatAt: n
       aria-live="polite"
       className={cn(
         "h-7 gap-1.5 overflow-visible rounded-full px-3",
-        state === "unreachable" ? "border-caution/60 text-caution" : "text-fg-muted",
+        state === "unreachable" || state === "stale" ? "border-caution/60 text-caution" : "text-fg-muted",
       )}
     >
       <span className="relative flex size-2" aria-hidden>

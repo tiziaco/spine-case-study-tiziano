@@ -55,6 +55,7 @@ export function AlarmQueue({ groups, site, atMs, labels, highlightedAlarmId, onH
       <Group heading={messages.alarms.nextUp} hint={messages.alarms.nextUpHint}>
         {next ? (
           <NextUpCard
+            key={next.id}
             alarm={next}
             label={labels.get(next.id) ?? 0}
             zoneName={zoneName(next)}

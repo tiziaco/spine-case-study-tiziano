@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
 
 import type { SensorHealth } from "@/lib/api/picture"
@@ -75,4 +75,23 @@ it("is grey and says last known while the connection is down", async () => {
   expect(pill()).not.toHaveClass("text-caution")
   open()
   expect(await screen.findByText(messages.sensors.lastKnown(formatSiteTime(s(1151), TZ)))).toBeInTheDocument()
+})
+
+it("clears the highlight when the list closes under the pointer", async () => {
+  const onHighlight = vi.fn()
+  show({ rows: someDown, onHighlight })
+  open()
+  fireEvent.mouseEnter(within(await screen.findByRole("list")).getAllByRole("listitem")[0])
+  expect(onHighlight).toHaveBeenLastCalledWith("tower-e")
+  fireEvent.keyDown(screen.getByRole("list"), { key: "Escape" })
+  await waitFor(() => expect(screen.queryByRole("list")).not.toBeInTheDocument())
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+})
+
+it("stays amber while hovered, open, and in the dark theme", () => {
+  show({ rows: someDown })
+  for (const cls of ["hover:text-caution", "aria-expanded:text-caution", "dark:border-caution/60"]) expect(pill()).toHaveClass(cls)
+  for (const cls of ["hover:text-foreground", "aria-expanded:text-foreground", "dark:border-input"]) {
+    expect(pill()).not.toHaveClass(cls)
+  }
 })

@@ -108,7 +108,7 @@ Next.js (App Router, static export) with React + TypeScript, Leaflet for the map
 The build produces plain files; the screen itself runs only in the browser.
 
 - **Top bar:** "can I trust what I see?" in three pills: mode (LIVE and the live clock, or REVIEW and `T`),
-  connection (*Feed connected*, amber when unreachable), sensors (*Sensors N of M ok*, amber while one is booting
+  connection (*Feed connected*; amber *No new data* while the stale banner shows, amber when unreachable), sensors (*Sensors N of M ok*, amber while one is booting
   or silent). Then the theme menu (Auto / Dark / Light) and the signed-in operator.
 - **Sensors popover:** the sensors pill opens a list of every sensor, problems first (oldest first) with state,
   since when and how long, then the ok ones. Hovering a row marks the sensor on the map. No acknowledgement: a

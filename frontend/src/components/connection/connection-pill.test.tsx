@@ -6,13 +6,15 @@ import { ConnectionPill, connectionState } from "./connection-pill"
 
 describe("connectionState", () => {
   it.each([
-    ["connecting", false, "connecting"],
-    ["connecting", true, "unreachable"], // the site read failed: the stream has not even been tried
-    ["live", false, "connected"],
-    ["live", true, "connected"],
-    ["reconnecting", false, "unreachable"],
-  ] as const)("stream %s, site failed %s: %s", (stream, siteFailed, state) => {
-    expect(connectionState(stream, siteFailed)).toBe(state)
+    ["connecting", false, false, "connecting"],
+    ["connecting", true, false, "unreachable"], // the site read failed: the stream has not even been tried
+    ["live", false, false, "connected"],
+    ["live", true, false, "connected"],
+    ["live", false, true, "stale"], // connected, but no new picture: the stale banner shows
+    ["reconnecting", false, false, "unreachable"],
+    ["reconnecting", false, true, "unreachable"],
+  ] as const)("stream %s, site failed %s, stale %s: %s", (stream, siteFailed, stale, state) => {
+    expect(connectionState(stream, siteFailed, stale)).toBe(state)
   })
 })
 
@@ -21,6 +23,7 @@ describe("ConnectionPill", () => {
     ["connecting", messages.status.connecting],
     ["connected", messages.status.connected],
     ["unreachable", messages.status.unreachable],
+    ["stale", messages.status.stale],
   ] as const)("says %s", (state, text) => {
     render(<ConnectionPill state={state} beatAt={null} />)
     expect(screen.getByText(text)).toBeInTheDocument()
@@ -49,6 +52,11 @@ describe("ConnectionPill", () => {
     const pill = screen.getByText(messages.status.connected)
     expect(pill).toHaveTextContent("Feed connected")
     expect(pill).toHaveClass("text-fg-muted")
+  })
+
+  it("is amber while the feed is stale", () => {
+    render(<ConnectionPill state="stale" beatAt={1} />)
+    expect(screen.getByText(messages.status.stale)).toHaveClass("text-caution")
   })
 
   it("does not beat unless connected", () => {

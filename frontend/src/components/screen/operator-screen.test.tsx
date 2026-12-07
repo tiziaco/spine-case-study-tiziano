@@ -271,7 +271,7 @@ describe("OperatorScreen", () => {
 
     it("says connected, and beats, while the stream is open", () => {
       mockSite({ isSuccess: true, data: site })
-      mockStream("live", 1)
+      mockStream("live", Date.now()) // a fresh picture: an old one would read stale
       const { container } = render(<OperatorScreen />)
       expect(screen.getByText(messages.status.connected)).toBeInTheDocument()
       expect(container.querySelector("[data-beat]")).toBeInTheDocument()
@@ -287,6 +287,13 @@ describe("OperatorScreen", () => {
       mockStream("live")
       rerender(<OperatorScreen />)
       expect(screen.getByText(messages.status.connected)).toBeInTheDocument()
+    })
+
+    it("says the feed is stale, in amber, while the stale banner shows", () => {
+      liveScreen(undefined)
+      vi.mocked(useEventStream).mockReturnValue({ status: "live", freshAt: Date.now() - 7_500 })
+      render(<OperatorScreen />)
+      expect(screen.getAllByText(messages.status.stale)[0]).toHaveClass("text-caution")
     })
 
     it("says unreachable while the site read is failing, before the stream is tried", () => {

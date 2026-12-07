@@ -1,13 +1,13 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { toast } from "sonner"
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { type Alarm, useAcknowledgeAlarm } from "@/lib/api/alarms"
 import { messages } from "@/lib/messages"
 import { OPERATOR } from "@/lib/operator"
 import { formatSiteTime } from "@/lib/time"
 
-import { NextUpCard } from "./next-up-card"
+import { ARM_MS, NextUpCard } from "./next-up-card"
 
 vi.mock("@/lib/api/alarms", async (original) => ({
   ...(await original<typeof import("@/lib/api/alarms")>()),
@@ -24,11 +24,15 @@ const open: Alarm = {
 }
 const mutate = vi.fn()
 beforeEach(() => {
+  vi.useFakeTimers()
   mutate.mockReset()
   vi.mocked(useAcknowledgeAlarm).mockReturnValue({ mutate, isPending: false } as unknown as ReturnType<
     typeof useAcknowledgeAlarm
   >)
 })
+afterEach(() => vi.useRealTimers())
+// The card takes clicks once it has been on screen for ARM_MS.
+const arm = () => act(() => vi.advanceTimersByTime(ARM_MS))
 const show = (props: Partial<Parameters<typeof NextUpCard>[0]> = {}) =>
   render(
     <NextUpCard
@@ -56,6 +60,7 @@ it("shows the zone, class, entered time in site time and the duration to the pic
 
 it("acknowledges as the signed-in operator and toasts", () => {
   show()
+  arm()
   fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
   const [variables, options] = mutate.mock.calls[0]
   expect(variables).toEqual({ alarmId: open.id, operator: OPERATOR })
@@ -94,4 +99,15 @@ it("shows a closed, unacknowledged alarm's reason and time, not a running durati
   expect(card).not.toHaveTextContent("5 min 0 s")
   expect(card).not.toHaveTextContent(messages.alarms.unacknowledged)
   expect(screen.getByRole("button", { name: messages.alarms.acknowledge })).toBeEnabled()
+})
+
+// A double-click on Acknowledge: the first click acknowledges A, the next alarm takes the card in the same place,
+// and the second click must not acknowledge it unseen.
+it("ignores clicks on Acknowledge until the card has been on screen for a moment", () => {
+  show()
+  fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(mutate).not.toHaveBeenCalled()
+  arm()
+  fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
+  expect(mutate).toHaveBeenCalledTimes(1)
 })

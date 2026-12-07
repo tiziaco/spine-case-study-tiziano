@@ -134,3 +134,22 @@ it("highlights the row from the pin", () => {
   fireEvent.mouseLeave(dronePin)
   expect(onHighlight).toHaveBeenLastCalledWith(null)
 })
+
+it("clears the highlight when a hovered pin goes away", () => {
+  const onHighlight = vi.fn()
+  const { rerender } = pinned({ onHighlight })
+  fireEvent.mouseEnter(screen.getAllByTestId("marker")[0])
+  expect(onHighlight).toHaveBeenLastCalledWith("a4")
+  rerender(
+    <ObjectMarkers
+      objects={[person]}
+      alarmed={new Map([[person.id, { alarm: alarm("a5", person), look: "acknowledged" as const }]])}
+      labels={new Map([["a4", 4], ["a5", 5]])}
+      nextAlarmId="a4"
+      highlightedAlarmId="a4"
+      atMs={AT}
+      onHighlight={onHighlight}
+    />,
+  )
+  expect(onHighlight).toHaveBeenLastCalledWith(null)
+})

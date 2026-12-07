@@ -433,12 +433,13 @@ as a toast that disappears. A site read that failed for good (a 4xx, not retried
 map that never comes, and the map area says it could not be loaded. Live queries use `meta: { silentError: true }` so the central handler doesn't also
 toast them.
 
-The top bar's connection pill says whether the screen is connected: *Connecting…*, *Feed connected* or *Server
-unreachable*. The event stream's status decides (`connectionState` in `connection-pill.tsx`); before the stream is
-tried, a site read that has failed already counts as unreachable. Not `/api/health`: a one-off read never updates,
+The top bar's connection pill says whether the screen is connected: *Connecting…*, *Feed connected*, *No new data*
+or *Server unreachable*. The event stream's status decides (`connectionState` in `connection-pill.tsx`); before the
+stream is tried, a site read that has failed already counts as unreachable. Connected but stale (the banner's "no
+sensor data" case) reads *No new data* in amber, so the top bar never says all is well while the banner says not. Not `/api/health`: a one-off read never updates,
 and polling it is a second check that can disagree with the stream. Connected, a green ring goes out from the dot
 once per new picture (each change of `freshAt`), so the operator sees pictures arriving; none under reduced motion.
-Unreachable is amber, like the banner: degraded, not an alarm. While the banner shows, an amber hatch lies over the
+Stale and unreachable are amber, like the banner: degraded, not an alarm. While the banner shows, an amber hatch lies over the
 map (`stale-hatch`), so a frozen picture never looks live.
 
 ### Sensors pill
@@ -603,6 +604,8 @@ Alarms are a work queue (`components/alarms/`):
   entered time, duration to the live picture clock, the sensors, a 44 px *Acknowledge* and a 44 px *Show on map*
   icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
   misclicks. A closed Next up shows its close reason and time, and its duration stops at the close. No shortcut.
+  The queue keys the card by alarm, and a new card ignores *Acknowledge* for `ARM_MS` (500 ms, wall clock: it is
+  about the hand, not the picture), so the second click of a double-click cannot acknowledge the next alarm unseen.
 - **Waiting**: the other unacknowledged ones, oldest first, each with *Ack*. **In hand**: acknowledged and open,
   with who acknowledged. **Closed**: acknowledged and closed, newest first, folded in a shadcn Collapsible. A closed
   and acknowledged alarm leaves after 15 minutes of picture clock (`visibleAlarms`, the same rule as `GET
@@ -616,7 +619,13 @@ Alarms are a work queue (`components/alarms/`):
   `assignLabels` returns the same map when nothing is new, so this settles in one pass.
 - **Highlight**: hovering or focusing a row or the card sets `{ kind: "alarm", id }`; its pin gets a ring and its
   label, and every other object and pin dims. Hovering a pin highlights its row. A sensors-popover row sets
-  `{ kind: "sensor", id }`.
+  `{ kind: "sensor", id }`. Each of these uses `useHighlightWhileActive(id, onHighlight)` (`lib/highlight.ts`), not
+  bare mouseenter/leave: an element that unmounts or changes alarm under the pointer gets no mouseleave, so the hook
+  reports the id it shows now and clears it on unmount (the popover closed with Escape, a pin whose object left,
+  the next alarm taking the card after an acknowledge).
+- **Coloured outline buttons** (the amber sensors pill, the red Ack): the shadcn outline variant has its own
+  `hover:`, `aria-expanded:` and `dark:` text and border classes, which `cn` does not merge with a plain
+  `text-caution`; repeat the colour under each of those variants.
 - A zone the site no longer has (the file changed since the alarm was stored) shows the alarm's `zone_id`.
 - While loading, return a skeleton, never `null`.
 - Fetch where the data's owner is and pass props down. Two siblings calling the same hook means two owners of

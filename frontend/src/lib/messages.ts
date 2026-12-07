@@ -9,7 +9,7 @@ export const messages = {
   },
   status: {
     connecting: "Connecting…",
-    connected: "Connected",
+    connected: "Feed connected",
     unreachable: "Server unreachable",
   },
   map: {
@@ -40,9 +40,22 @@ export const messages = {
   },
   sensors: {
     title: "Sensors",
-    titleLive: "Sensors · live",
-    heading: (sensor: string, state: string) => `${sensor} · ${state}`,
+    pill: (ok: number, total: number) => `Sensors ${ok} of ${total} ok`,
+    pillUnknown: "Sensors", // no live picture: no count
+    lastKnown: (time: string) => `Last known · ${time}`,
+    state: { ok: "OK", booting: "Booting", silent: "Silent" },
     since: (time: string, duration: string) => `since ${time} · ${duration}`,
+  },
+  theme: {
+    label: "Theme",
+    system: "Auto",
+    systemLong: "Auto · follows system",
+    dark: "Dark",
+    light: "Light",
+  },
+  mode: {
+    live: "Live",
+    review: "Review",
   },
   operator: {
     signedIn: (name: string) => `Signed in as ${name}`,

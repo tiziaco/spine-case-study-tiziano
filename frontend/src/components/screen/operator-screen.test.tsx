@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { type Alarm, useAlarms } from "@/lib/api/alarms"
@@ -89,7 +89,7 @@ const first: Alarm = { ...openAlarm, object_id: drone.id, opened_at_ms: s(131), 
 const silent: SensorHealth = { sensor: "tower-e", state: "silent", since_ms: T0 + 1_110_080 }
 const booting: SensorHealth = { sensor: "rf-2", state: "booting", since_ms: s(1149) }
 const sensing = (at_ms: number, sensors: SensorHealth[]): Picture => ({ ...frame(at_ms, []), sensors })
-const block = () => screen.queryByRole("heading", { name: /^Sensors/ })
+const pill = () => screen.getByRole("button", { name: /^Sensors/ })
 
 function mockSite(state: Partial<ReturnType<typeof useSite>>) {
   vi.mocked(useSite).mockReturnValue({
@@ -182,27 +182,30 @@ describe("OperatorScreen", () => {
     expect(screen.getByRole("status")).toBeInTheDocument() // still in review
   })
   describe("sensor states", () => {
-    it("shows no sensor block while every sensor is ok", () => {
+    it("says 1 of 1 ok while every sensor is ok", () => {
       liveScreen(undefined, [], sensing(s(1151), [{ ...silent, state: "ok" }]))
-      expect(block()).not.toBeInTheDocument()
+      expect(pill()).toHaveTextContent(messages.sensors.pill(1, 1))
+      expect(pill()).not.toHaveClass("text-caution")
       expect(screen.getByTestId("map-sensors")).toBeEmptyDOMElement()
     })
 
-    it("names the sensors that are silent or booting, oldest first, and marks them on the map", () => {
+    it("lists the sensors that are silent or booting, oldest first, and marks them on the map", async () => {
       liveScreen(undefined, [], sensing(s(1151), [booting, silent]))
-      expect(screen.getByRole("heading", { name: messages.sensors.title })).toBeInTheDocument()
-      expect(screen.getByText("since 02:08:30 GMT+1 · 40 s")).toBeInTheDocument() // to the live clock
-      expect(screen.getByText("tower-e · silent").compareDocumentPosition(screen.getByText("rf-2 · booting"))).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      )
+      expect(pill()).toHaveTextContent(messages.sensors.pill(0, 2))
+      expect(pill()).toHaveClass("text-caution")
+      fireEvent.click(pill())
+      const rows = within(await screen.findByRole("list")).getAllByRole("listitem")
+      expect(rows.map((row) => row.dataset.sensor)).toEqual(["tower-e", "rf-2"])
+      expect(rows[0]).toHaveTextContent("since 02:08:30 GMT+1 · 40 s") // to the live clock
       expect(screen.getByTestId("map-sensors")).toHaveTextContent("rf-2 booting, tower-e silent")
     })
 
-    it("clears the block when the sensor is ok again", () => {
+    it("turns the pill grey again when the sensor is ok again", () => {
       const { rerender } = liveScreen(undefined, [], sensing(s(1151), [silent]))
       mockPicture({ isPending: false, data: sensing(s(1156), [{ sensor: "tower-e", state: "ok", since_ms: s(1156) }]) })
       rerender(<OperatorScreen />)
-      expect(block()).not.toBeInTheDocument()
+      expect(pill()).toHaveTextContent(messages.sensors.pill(1, 1))
+      expect(pill()).not.toHaveClass("text-caution")
     })
 
     it.each([
@@ -213,28 +216,28 @@ describe("OperatorScreen", () => {
         () => vi.mocked(useEventStream).mockReturnValue({ status: "live", freshAt: Date.now() - 7_500 }),
         messages.connection.stale(7),
       ],
-    ])("shows the connection banner in place of the block when %s", (_name, breakIt, text) => {
+    ])("shows the connection banner and greys the pill when %s", (_name, breakIt, text) => {
       const { rerender } = liveScreen(undefined, [], sensing(s(1151), [silent]))
       breakIt()
       rerender(<OperatorScreen />)
       expect(screen.getByRole("alert")).toHaveTextContent(text)
-      expect(block()).not.toBeInTheDocument()
+      expect(pill()).not.toHaveClass("text-caution")
     })
 
-    it("in review draws the markers as of T and keeps the block on the live state", () => {
+    it("in review draws the markers as of T and keeps the pill on the live state", () => {
       liveScreen(sensing(s(1100), [{ sensor: "tower-e", state: "ok", since_ms: T0 }]), [], sensing(s(1151), [silent]))
       expect(screen.getByTestId("map-sensors")).toHaveTextContent("tower-e silent") // live
       review(s(1100))
       expect(screen.getByTestId("map-sensors")).toBeEmptyDOMElement() // ok at 1100 s
-      expect(screen.getByText("tower-e · silent")).toBeInTheDocument()
-      expect(screen.getByRole("heading", { name: messages.sensors.titleLive })).toBeInTheDocument()
+      expect(pill()).toHaveTextContent(messages.sensors.pill(0, 1))
+      expect(pill()).toHaveClass("text-caution")
     })
 
     it("in review draws a sensor that was silent at T as silent", () => {
       liveScreen(sensing(s(1130), [silent]), [], sensing(s(1160), [{ sensor: "tower-e", state: "ok", since_ms: s(1156) }]))
       review(s(1130))
       expect(screen.getByTestId("map-sensors")).toHaveTextContent("tower-e silent")
-      expect(block()).not.toBeInTheDocument() // live: ok again
+      expect(pill()).not.toHaveClass("text-caution") // live: ok again
     })
 
     it("never draws the live sensor states while a review frame loads", () => {
@@ -340,7 +343,7 @@ describe("OperatorScreen", () => {
 
   it("shows who is signed in", () => {
     render(<OperatorScreen />)
-    expect(screen.getByText(messages.operator.signedIn(OPERATOR))).toBeInTheDocument()
+    expect(screen.getByText(OPERATOR)).toHaveAttribute("title", messages.operator.signedIn(OPERATOR))
   })
 
   it("shows the connection banner while reconnecting", () => {

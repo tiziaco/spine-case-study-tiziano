@@ -58,12 +58,15 @@ export function useSnapshot(atMs: number | null) {
   })
 }
 
-// The sensors that are not ok, oldest first, then by id. A new array: the picture in the cache is never reordered.
-export function sensorFaults(picture: Picture | undefined): SensorHealth[] {
+// Every sensor, for the sensors popover: the ones that are not ok first, oldest first, then by id; then the ok ones
+// by id. A new array: the picture in the cache is never reordered.
+export function sensorRows(picture: Picture | undefined): SensorHealth[] {
   if (!picture) return []
-  return picture.sensors
-    .filter((health) => health.state !== "ok")
-    .sort((a, b) => a.since_ms - b.since_ms || a.sensor.localeCompare(b.sensor))
+  const rank = (health: SensorHealth) => (health.state === "ok" ? 1 : 0)
+  return picture.sensors.toSorted(
+    (a, b) =>
+      rank(a) - rank(b) || (rank(a) === 0 ? a.since_ms - b.since_ms : 0) || a.sensor.localeCompare(b.sensor),
+  )
 }
 
 export type TimelineRange = { fromMs: number; toMs: number }

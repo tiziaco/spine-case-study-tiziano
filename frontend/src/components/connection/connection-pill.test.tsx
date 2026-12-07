@@ -36,12 +36,19 @@ describe("ConnectionPill", () => {
     expect(container.querySelector("[data-beat]")).not.toBe(first)
   })
 
-  it("is the shadcn badge, red when unreachable, and lets the ring out past its edge", () => {
+  it("is the shadcn badge, amber when unreachable, and lets the ring out past its edge", () => {
     render(<ConnectionPill state="unreachable" beatAt={null} />)
     const pill = screen.getByText(messages.status.unreachable)
     expect(pill).toHaveAttribute("data-slot", "badge")
-    expect(pill).toHaveClass("text-destructive", "overflow-visible")
-    expect(pill).not.toHaveClass("text-foreground", "overflow-hidden")
+    expect(pill).toHaveClass("text-caution", "overflow-visible")
+    expect(pill).not.toHaveClass("text-foreground", "overflow-hidden", "text-destructive")
+  })
+
+  it("says the feed is connected, in grey", () => {
+    render(<ConnectionPill state="connected" beatAt={null} />)
+    const pill = screen.getByText(messages.status.connected)
+    expect(pill).toHaveTextContent("Feed connected")
+    expect(pill).toHaveClass("text-fg-muted")
   })
 
   it("does not beat unless connected", () => {

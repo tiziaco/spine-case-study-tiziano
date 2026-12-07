@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react"
 
+import { TopBar } from "@/components/screen/top-bar"
+
 import { AlarmList } from "@/components/alarms/alarm-list"
 import { ConnectionBanner, useConnectionProblem } from "@/components/connection/connection-banner"
 import { ConnectionPill, connectionState } from "@/components/connection/connection-pill"
 import { SiteMap } from "@/components/map/site-map"
-import { SensorFaults } from "@/components/sensors/sensor-faults"
+import { SensorStatus } from "@/components/sensors/sensor-status"
+import { ModeChip } from "@/components/timeline/mode-chip"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -13,24 +16,25 @@ import { useEventStream } from "@/lib/api/events"
 import {
   type PictureObject,
   type SensorHealth,
-  sensorFaults,
+  sensorRows,
   timelineRange,
   usePicture,
   useSnapshot,
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
+import type { Highlight } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
-import { OPERATOR } from "@/lib/operator"
 
 // One constant each, so an empty picture or list is not a new array every render.
 const NO_OBJECTS: PictureObject[] = []
 const NO_ALARMS: Alarm[] = []
 const NO_SENSORS: SensorHealth[] = []
 
-// The one screen: map | sensor block and alarm panel, timeline bar, connection banner. It owns the alarm list,
-// because the map needs the same data.
+// The one screen: top bar (mode, connection and sensors pills), map | alarm panel, timeline bar, connection banner.
+// It owns the alarm list, because the map needs the same data, and the highlight, shared by the list, the sensors
+// popover and the map.
 // Live: the map draws the live picture. Review (the timeline set T): the map draws the saved picture at T, its
-// markers show the sensor states at T, and the sensor block, the alarm list, the banner and the live picture in the
+// markers show the sensor states at T, and the sensors pill, the alarm list, the banner and the live picture in the
 // cache keep going live.
 export function OperatorScreen() {
   // Connection flow (architecture.md): site, then the event stream, then the snapshot once connected.
@@ -45,24 +49,35 @@ export function OperatorScreen() {
   const live = usePicture({ enabled: stream.status !== "connecting" })
   const snapshot = useSnapshot(reviewAtMs)
   const shown = reviewAtMs === null ? live.data : snapshot.data // in review, never the live picture
-  const faults = sensorFaults(live.data) // always the live picture, in both modes
+  const sensors = sensorRows(live.data) // always the live picture, in both modes
   const alarms = useAlarms({ enabled: stream.status !== "connecting" })
   // In review the marking is as of the picture on screen: its own time, which is T except inside a feed gap.
   const alarmed = useMemo(
     () => alarmedObjects(alarms.data ?? NO_ALARMS, reviewAtMs === null ? null : (shown?.at_ms ?? reviewAtMs)),
     [alarms.data, reviewAtMs, shown?.at_ms],
   )
+  const [, setHighlight] = useState<Highlight>(null) // read by the alarm panel and the map (next tasks)
+  const timeZone = site.data?.timezone ?? null
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto]">
-      <header className="flex items-center justify-between border-b px-4 py-2">
-        <h1 className="font-heading text-lg font-semibold">Site picture</h1>
-        <span className="text-sm text-muted-foreground">{messages.operator.signedIn(OPERATOR)}</span>
-        <ConnectionPill state={connection} beatAt={stream.freshAt} />
-      </header>
+      <TopBar
+        clock={<ModeChip liveAtMs={live.data?.at_ms ?? null} reviewAtMs={reviewAtMs} timeZone={timeZone} />}
+        connection={<ConnectionPill state={connection} beatAt={stream.freshAt} />}
+        sensors={
+          // Out of date while the connection banner shows: the pill and the banner never disagree.
+          <SensorStatus
+            rows={sensors}
+            atMs={live.data?.at_ms ?? null}
+            timeZone={timeZone}
+            stale={problem !== null}
+            onHighlight={(id) => setHighlight(id === null ? null : { kind: "sensor", id })}
+          />
+        }
+      />
       <main className="grid min-h-0 grid-cols-[1fr_24rem]">
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}
-        <section className="relative min-h-0">
+        <section className="relative isolate min-h-0">
           <div className="absolute inset-0">
             {site.isPending ? (
               <Skeleton className="h-full rounded-none" />
@@ -103,17 +118,6 @@ export function OperatorScreen() {
           </div>
         </section>
         <aside className="flex min-h-0 flex-col border-l">
-          {/* Pinned above the alarms. Hidden while the connection banner shows: then the states are out of date. */}
-          {problem === null && site.isSuccess && faults.length > 0 && (
-            <div className="shrink-0 border-b p-4">
-              <SensorFaults
-                faults={faults}
-                atMs={live.data?.at_ms ?? null}
-                timeZone={site.data.timezone}
-                review={reviewAtMs !== null}
-              />
-            </div>
-          )}
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             <h2 className="mb-2 font-heading font-semibold">
               {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}

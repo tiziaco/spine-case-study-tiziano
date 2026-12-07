@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type Picture, type SensorHealth, sensorFaults, timelineRange, useSnapshot } from "./picture"
+import { type Picture, type SensorHealth, sensorRows, timelineRange, useSnapshot } from "./picture"
 
 const T0 = 1_792_889_400_000
 const MIN = 60_000
@@ -58,17 +58,27 @@ describe("useSnapshot", () => {
   })
 })
 
-describe("sensorFaults", () => {
+describe("sensorRows", () => {
   const health = (sensor: string, state: SensorHealth["state"], since_ms: number): SensorHealth => ({ sensor, state, since_ms })
   const withSensors = (sensors: SensorHealth[]): Picture => ({ ...live(T0, T0), sensors })
 
-  it("is empty with no picture, no states, or every sensor ok", () => {
-    expect(sensorFaults(undefined)).toEqual([])
-    expect(sensorFaults(withSensors([]))).toEqual([])
-    expect(sensorFaults(withSensors([health("tower-n", "ok", T0)]))).toEqual([])
+  it("lists every sensor, problems first (oldest first), then the ok ones by id", () => {
+    const p = {
+      at_ms: 1,
+      oldest_at_ms: 0,
+      objects: [],
+      sensors: [
+        { sensor: "tower-w", state: "ok", since_ms: 0 },
+        { sensor: "rf-2", state: "booting", since_ms: 20 },
+        { sensor: "tower-e", state: "silent", since_ms: 10 },
+        { sensor: "rf-1", state: "ok", since_ms: 0 },
+      ],
+    } satisfies Picture
+    expect(sensorRows(p).map((r) => r.sensor)).toEqual(["tower-e", "rf-2", "rf-1", "tower-w"])
+    expect(sensorRows(undefined)).toEqual([])
   })
 
-  it("keeps booting and silent, oldest first, then by id", () => {
+  it("orders problems that started together by id, and leaves the picture's array alone", () => {
     const sensors = [
       health("tower-n", "ok", T0),
       health("tower-w", "silent", T0 + 5000),
@@ -77,8 +87,8 @@ describe("sensorFaults", () => {
       health("rf-1", "silent", T0 + 1000),
     ]
     const picture = withSensors(sensors)
-    expect(sensorFaults(picture).map((s) => s.sensor)).toEqual(["rf-1", "tower-e", "tower-w", "rf-2"])
-    expect(picture.sensors).toBe(sensors) // the picture's own array is not reordered
+    expect(sensorRows(picture).map((s) => s.sensor)).toEqual(["rf-1", "tower-e", "tower-w", "rf-2", "tower-n"])
+    expect(picture.sensors).toBe(sensors)
     expect(sensors[1].sensor).toBe("tower-w")
   })
 })

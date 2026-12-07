@@ -15,9 +15,9 @@ export function connectionState(stream: ConnectionStatus, siteFailed: boolean): 
 }
 
 const DOT: Record<Connection, string> = {
-  connecting: "border border-muted-foreground",
-  connected: "bg-emerald-500",
-  unreachable: "bg-destructive", // the connection banner's red
+  connecting: "border border-fg-muted",
+  connected: "bg-ok",
+  unreachable: "bg-caution", // the connection banner's amber: degraded
 }
 
 // A pill with a dot. Connected, a ring goes out from the dot each time `beatAt` changes (a new picture, about once a
@@ -30,14 +30,13 @@ export function ConnectionPill({ state, beatAt }: { state: Connection; beatAt: n
       variant="outline"
       aria-live="polite"
       className={cn(
-        "gap-1.5 overflow-visible",
-        state === "unreachable" && "border-destructive/50 text-destructive",
-        state === "connecting" && "text-muted-foreground",
+        "h-7 gap-1.5 overflow-visible rounded-full px-3",
+        state === "unreachable" ? "border-caution/60 text-caution" : "text-fg-muted",
       )}
     >
       <span className="relative flex size-2" aria-hidden>
         {state === "connected" && beatAt !== null && (
-          <span key={beatAt} data-beat className="absolute inset-0 rounded-full bg-emerald-500 opacity-0 motion-safe:animate-beat" />
+          <span key={beatAt} data-beat className="absolute inset-0 rounded-full bg-ok opacity-0 motion-safe:animate-beat" />
         )}
         <span className={cn("relative size-2 rounded-full", DOT[state])} />
       </span>

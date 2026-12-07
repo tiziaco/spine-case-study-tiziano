@@ -76,7 +76,7 @@ export function OperatorScreen() {
     (kind: "alarm" | "sensor"): HighlightReport =>
     (id, active) =>
       setHighlight((prev) => nextHighlight(prev, { kind, id }, active))
-  // The alarm the map follows (hover wins over the replay), and its object in the picture on screen (D15).
+  // The alarm the map follows (hover wins over the replay), and its object in the picture on screen.
   const focusedId = focusedAlarmId(highlight, review)
   const focusedObject = objectOf(alarms.data?.find((a) => a.id === focusedId), shown)
   // Numbered the first time they are seen, for this browser session. The queue is always on the live clock.

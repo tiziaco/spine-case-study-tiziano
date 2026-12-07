@@ -215,7 +215,7 @@ describe("OperatorScreen", () => {
     })
   })
 
-  // D14–D17: lines from the sensors detecting the focused alarm's object, in the picture on screen, and rings on them.
+  // Lines from the sensors detecting the focused alarm's object, in the picture on screen, and rings on them.
   describe("sensor lines", () => {
     const second: Alarm = { ...first, id: "a3f9c2e1-a2", object_id: other.id, opened_at_ms: s(331), closed_at_ms: s(353) }
     const seenBy = (object: PictureObject, ...fresh: string[]): PictureObject => ({ ...object, fresh_sensors: fresh })

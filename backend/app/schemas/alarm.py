@@ -38,7 +38,7 @@ class AlarmOut(BaseModel):
 
 
 class AckRequest(BaseModel):
-    # The name typed into the UI's operator field, trusted as sent: with real auth it would come from the session.
+    # The UI's signed-in demo user, trusted as sent: with real auth it would come from the session.
     operator: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 

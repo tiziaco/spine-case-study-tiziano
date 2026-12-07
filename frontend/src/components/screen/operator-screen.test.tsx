@@ -6,6 +6,8 @@ import { useEventStream } from "@/lib/api/events"
 import { type Picture, type PictureObject, type SensorHealth, usePicture, useSnapshot } from "@/lib/api/picture"
 import { type Site, useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
+import { OPERATOR } from "@/lib/operator"
+
 import { OperatorScreen } from "./operator-screen"
 
 vi.mock("@/lib/api/events")
@@ -120,7 +122,6 @@ describe("OperatorScreen", () => {
     vi.mocked(useSnapshot).mockReturnValue({ data: undefined, isPlaceholderData: false, isError: false } as ReturnType<
       typeof useSnapshot
     >)
-    localStorage.clear()
   })
 
   // Live at 700 s with two objects, unless given; the snapshot read answers with `saved` for any T.
@@ -337,12 +338,9 @@ describe("OperatorScreen", () => {
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 alarmed")
   })
 
-  it("asks for the operator's name, then shows and keeps it", () => {
+  it("shows who is signed in", () => {
     render(<OperatorScreen />)
-    expect(screen.getByText(messages.operator.missing)).toBeInTheDocument()
-    fireEvent.change(screen.getByRole("textbox", { name: messages.operator.label }), { target: { value: "Tiziano" } })
-    expect(screen.getByText(messages.operator.recording("Tiziano"))).toBeInTheDocument()
-    expect(localStorage.getItem("operator")).toBe("Tiziano")
+    expect(screen.getByText(messages.operator.signedIn(OPERATOR))).toBeInTheDocument()
   })
 
   it("shows the connection banner while reconnecting", () => {

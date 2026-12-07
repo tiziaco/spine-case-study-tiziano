@@ -527,7 +527,7 @@ The acting operator's screen updates from the response. Every other screen gets 
 tick, at most a second later. Adding the id before the commit would let the ticker read the row too early and
 publish it without the ack.
 
-`body.operator` is the name typed into the UI's operator field, trusted as sent. With real auth it would come
+`body.operator` is the UI's signed-in demo user, trusted as sent. With real auth it would come
 from the session, not the body.
 
 ## Database

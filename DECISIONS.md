@@ -157,4 +157,4 @@ Domain:
 Site and infrastructure:
 
 - **Server clock on an offline site.** `acked_at` is the server's wall clock and is the audit record. Without internet NTP the server has to sync to a site time source (the towers already have a PTP grandmaster). Not checked.
-- **Operator identity.** The operator name is typed into the UI and trusted by the backend. A real site needs authentication that works offline (local accounts or an on-site identity provider), with the operator taken from the session.
+- **Operator identity.** There is no login: the UI opens as a fixed demo user (`lib/operator.ts`), and the backend trusts the name sent with each ack. A real site needs authentication that works offline (local accounts or an on-site identity provider), with the operator taken from the session.

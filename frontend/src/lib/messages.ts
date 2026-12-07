@@ -45,10 +45,7 @@ export const messages = {
     since: (time: string, duration: string) => `since ${time} · ${duration}`,
   },
   operator: {
-    label: "Operator",
-    placeholder: "Your name",
-    missing: "Enter your name to acknowledge alarms.",
-    recording: (name: string) => `Acknowledging as ${name}`,
+    signedIn: (name: string) => `Signed in as ${name}`,
   },
   timeline: {
     live: (time: string) => `Live · ${time}`,

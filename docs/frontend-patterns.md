@@ -39,7 +39,7 @@ frontend/
         alarms.ts              # alarm list + acknowledge
         events.ts              # SSE: event types, cache updates, useEventStream
       messages.ts              # all user-facing copy, including error copy
-      operator.ts              # the operator's name, kept in localStorage
+      operator.ts              # the signed-in operator: a fixed demo user
       time.ts                  # site-time formatting, durations
       map-style.ts             # colours and styles for zones, objects, alarms
       utils.ts                 # cn()
@@ -109,8 +109,7 @@ export default config
 ### The screen runs in the browser only
 
 The export prerenders `page.tsx` at build time, where there is no `window`, no `localStorage` and no backend.
-Leaflet touches `window` on import and the operator is read from `localStorage`, so the whole screen is loaded
-client-side behind one boundary:
+Leaflet touches `window` on import, so the whole screen is loaded client-side behind one boundary:
 
 ```tsx
 // app/page.tsx
@@ -143,7 +142,7 @@ export function OperatorScreenLoader() {
   Everything they import is client code already. (shadcn primitives ship with the directive; leave it.)
 - The skeleton has its own file so it is in the page's first bundle. Declared inside `operator-screen.tsx`, it
   would load with the screen it is meant to stand in for.
-- Everything under `operator-screen.tsx` can use `window`, `localStorage` and `EventSource` freely.
+- Everything under `operator-screen.tsx` can use `window` and `EventSource` freely.
 - The exported `index.html` contains the skeleton only. The picture appears once the browser has loaded the
   screen and its first requests return.
 
@@ -560,19 +559,19 @@ passes the data down, to the list and, through `alarmedObjects`, to the map. Two
 const alarms = useAlarms({ enabled: stream.status !== "connecting" })
 // Live: alarmedObjects(alarms.data ?? NO_ALARMS, null). Review: as of the picture on screen ("Live and review mode").
 // <SiteMap … alarmed={alarmed} />
-// <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
+// <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} />
 ```
 
 ```tsx
 // components/alarms/alarm-list.tsx
-export function AlarmList({ alarms, site, atMs, operator }: AlarmListProps) {
+export function AlarmList({ alarms, site, atMs }: AlarmListProps) {
   if (!alarms || !site) return /* two skeleton rows */
   const shown = sortAlarms(visibleAlarms(alarms, atMs))
   if (shown.length === 0) return <p className="text-sm text-muted-foreground">{messages.alarms.none}</p>
   return (
     <ul>
       {shown.map((alarm) => (
-        <AlarmRow key={alarm.id} alarm={alarm} atMs={atMs} operator={operator} timeZone={site.timezone}
+        <AlarmRow key={alarm.id} alarm={alarm} atMs={atMs} timeZone={site.timezone}
           zoneName={site.zones.find((zone) => zone.id === alarm.zone_id)?.name ?? alarm.zone_id} />
       ))}
     </ul>
@@ -582,14 +581,12 @@ export function AlarmList({ alarms, site, atMs, operator }: AlarmListProps) {
 
 ```tsx
 // components/alarms/alarm-row.tsx
-export function AlarmRow({ alarm, zoneName, timeZone, atMs, operator }: AlarmRowProps) {
+export function AlarmRow({ alarm, zoneName, timeZone, atMs }: AlarmRowProps) {
   const { mutate, isPending } = useAcknowledgeAlarm()
   const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms   // a closed alarm's duration stops
-  const acknowledge = () => {
-    if (!operator) return
-    mutate({ alarmId: alarm.id, operator }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
-  }
-  // Badge (Open / Closed) · heading · <Button disabled={!operator || isPending}> until acknowledged
+  const acknowledge = () =>
+    mutate({ alarmId: alarm.id, operator: OPERATOR }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
+  // Badge (Open / Closed) · heading · <Button disabled={isPending}> until acknowledged
   // since <opened> · <duration>; <reason> at <closed>; position · sensors; acknowledged by <name> at <acked_at_ms>
 }
 ```
@@ -606,40 +603,15 @@ export function AlarmRow({ alarm, zoneName, timeZone, atMs, operator }: AlarmRow
 
 ## Operator (`lib/operator.ts`)
 
-No login screen. The header has an operator name field; an ack records that name. It is kept in
-`localStorage` so it survives a reload, and it works the same in development and in the exported build.
+No login: the screen opens as a fixed demo user, and the header shows "Signed in as <name>".
 
 ```ts
-const KEY = "operator"
-
-export const OPERATOR_MAX_LENGTH = 80   // the backend's limit (AckRequest)
-
-// Trimmed; a blank name is no operator.
-export function toOperator(input: string): string | null {
-  return input.trim() || null
-}
-
-export function getOperator(): string | null {
-  return localStorage.getItem(KEY)
-}
-
-export function saveOperator(input: string): void {
-  const operator = toOperator(input)
-  if (operator === null) localStorage.removeItem(KEY)
-  else localStorage.setItem(KEY, operator)
-}
+export const OPERATOR = "Alex Rivera"
 ```
 
-```tsx
-// components/screen/operator-screen.tsx
-const [name, setName] = useState(() => getOperator() ?? "")   // safe: the screen only runs in the browser
-const operator = toOperator(name)                              // what the ack sends, or null
-```
-
-- `operator-screen.tsx` owns the value and passes it down. Nothing else reads `localStorage`.
-- **Acknowledge is disabled until a name is set**, and the header always shows who will be recorded.
-- The name is sent in the ack body and trusted by the backend. This stands in for authentication, which a real
-  site needs (see "What I did not verify" in `DECISIONS.md`).
+- `alarm-row.tsx` sends it in the ack body; the header shows it. Nothing else reads it.
+- The backend trusts the name as sent. This stands in for authentication, which a real site needs (see
+  "What I did not verify" in `DECISIONS.md`): there the operator would come from the session, not the body.
 
 ## Map (`components/map/`)
 
@@ -750,17 +722,16 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
   window, after a restart, after a gap, a single save, no clock, a clock behind the saves), `roundToSecond`,
   `applyEvent` for `tracks` and `alarm` (on a
   real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
-  duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), the operator store
-  (trimmed, blank is none), `sensorFaults` (none when all are ok; oldest first, then by id; the picture's array
+  duration is never negative), `toastForError` (one case per status, and `ALARM_NOT_FOUND`), `sensorFaults` (none when all are ok; oldest first, then by id; the picture's array
   untouched), `applyEvent` keeping the `sensors` array while no state changes (so the markers do not re-render).
 - **Hooks on a real `QueryClient`**, with `fetch` stubbed: `useSnapshot` (nothing read while live, the previous
   frame kept while the next loads).
 - **Components that branch**: the timeline bar (one debounced, rounded `T`; release sends at once; the right end
   returns to live, also after it moved on; the thumb in live, in review and behind the left end; labels across the
   offset change; disabled with no range), the review bar (one case per line of text), the alarm list (loading, empty, open with its duration to the picture clock, closed
-  with its reason, acknowledged without a button, the button disabled without a name, the 15-minute filter, an
-  unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the operator
-  field; review and back to live, the alarm list unchanged in review, the marking as of the picture on screen, the
+  with its reason, acknowledged without a button, the ack sent as the signed-in operator, the 15-minute filter, an
+  unknown zone, the sort), object markers (the two alarm looks), the screen (the hooks' `enabled`, the signed-in
+  operator; review and back to live, the alarm list unchanged in review, the marking as of the picture on screen, the
   banner in review; the sensor block shown, cleared on `ok`, replaced by the connection banner, live in review while
   the markers follow `T`), `useConnectionProblem` (live, reconnecting, stale), the sensor block (a silent and a
   booting row, the order, the heading in review, no clock), sensor markers (the three looks and labels). Mock only the hook that needs a server, keeping the

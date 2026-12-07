@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { type Alarm, useAcknowledgeAlarm } from "@/lib/api/alarms"
 import { messages } from "@/lib/messages"
+import { OPERATOR } from "@/lib/operator"
 import { formatDuration, formatSiteTime } from "@/lib/time"
 
 type AlarmRowProps = {
@@ -11,18 +12,15 @@ type AlarmRowProps = {
   zoneName: string
   timeZone: string
   atMs: number | null // the live picture clock
-  operator: string | null
 }
 
-export function AlarmRow({ alarm, zoneName, timeZone, atMs, operator }: AlarmRowProps) {
+export function AlarmRow({ alarm, zoneName, timeZone, atMs }: AlarmRowProps) {
   const { mutate, isPending } = useAcknowledgeAlarm()
   const time = (ms: number) => formatSiteTime(ms, timeZone)
   // A closed alarm's duration stops at its close; an open one's runs with the picture clock.
   const untilMs = alarm.closed_at_ms ?? atMs ?? alarm.last_seen_at_ms
-  const acknowledge = () => {
-    if (!operator) return
-    mutate({ alarmId: alarm.id, operator }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
-  }
+  const acknowledge = () =>
+    mutate({ alarmId: alarm.id, operator: OPERATOR }, { onSuccess: () => toast.success(messages.alarms.acknowledged) })
 
   return (
     <li className="space-y-1 border-b py-3 text-sm last:border-b-0">
@@ -34,7 +32,7 @@ export function AlarmRow({ alarm, zoneName, timeZone, atMs, operator }: AlarmRow
         )}
         <span className="font-medium">{messages.alarms.heading(alarm.object_class, zoneName)}</span>
         {alarm.ack === null && (
-          <Button size="sm" className="ml-auto" disabled={!operator || isPending} onClick={acknowledge}>
+          <Button size="sm" className="ml-auto" disabled={isPending} onClick={acknowledge}>
             {messages.alarms.acknowledge}
           </Button>
         )}

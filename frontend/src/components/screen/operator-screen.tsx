@@ -7,7 +7,6 @@ import { SiteMap } from "@/components/map/site-map"
 import { SensorFaults } from "@/components/sensors/sensor-faults"
 import { ReviewBar } from "@/components/timeline/review-bar"
 import { TimelineBar } from "@/components/timeline/timeline-bar"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { type Alarm, alarmedObjects, useAlarms } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
@@ -21,7 +20,7 @@ import {
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
-import { getOperator, OPERATOR_MAX_LENGTH, saveOperator, toOperator } from "@/lib/operator"
+import { OPERATOR } from "@/lib/operator"
 
 // One constant each, so an empty picture or list is not a new array every render.
 const NO_OBJECTS: PictureObject[] = []
@@ -29,7 +28,7 @@ const NO_ALARMS: Alarm[] = []
 const NO_SENSORS: SensorHealth[] = []
 
 // The one screen: map | sensor block and alarm panel, timeline bar, connection banner. It owns the alarm list,
-// because the map needs the same data, and the operator's name.
+// because the map needs the same data.
 // Live: the map draws the live picture. Review (the timeline set T): the map draws the saved picture at T, its
 // markers show the sensor states at T, and the sensor block, the alarm list, the banner and the live picture in the
 // cache keep going live.
@@ -53,30 +52,12 @@ export function OperatorScreen() {
     () => alarmedObjects(alarms.data ?? NO_ALARMS, reviewAtMs === null ? null : (shown?.at_ms ?? reviewAtMs)),
     [alarms.data, reviewAtMs, shown?.at_ms],
   )
-  const [name, setName] = useState(() => getOperator() ?? "") // safe: the screen only runs in the browser
-  const operator = toOperator(name)
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto]">
       <header className="flex items-center justify-between border-b px-4 py-2">
         <h1 className="font-heading text-lg font-semibold">Site picture</h1>
-        <div className="flex items-center gap-2 text-sm">
-          <label htmlFor="operator">{messages.operator.label}</label>
-          <Input
-            id="operator"
-            className="w-48"
-            placeholder={messages.operator.placeholder}
-            maxLength={OPERATOR_MAX_LENGTH}
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value)
-              saveOperator(e.target.value)
-            }}
-          />
-          <span className="text-muted-foreground">
-            {operator ? messages.operator.recording(operator) : messages.operator.missing}
-          </span>
-        </div>
+        <span className="text-sm text-muted-foreground">{messages.operator.signedIn(OPERATOR)}</span>
         <ConnectionPill state={connection} beatAt={stream.freshAt} />
       </header>
       <main className="grid min-h-0 grid-cols-[1fr_24rem]">
@@ -137,7 +118,7 @@ export function OperatorScreen() {
             <h2 className="mb-2 font-heading font-semibold">
               {reviewAtMs === null ? messages.alarms.title : messages.alarms.titleLive}
             </h2>
-            <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} operator={operator} />
+            <AlarmList alarms={alarms.data} site={site.data} atMs={live.data?.at_ms ?? null} />
           </div>
         </aside>
       </main>

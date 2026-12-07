@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { type Alarm, useAcknowledgeAlarm } from "@/lib/api/alarms"
 import type { Site } from "@/lib/api/site"
 import { messages } from "@/lib/messages"
+import { OPERATOR } from "@/lib/operator"
 
 import { AlarmList } from "./alarm-list"
 
@@ -42,8 +43,7 @@ beforeEach(() => {
     typeof useAcknowledgeAlarm
   >)
 })
-const show = (alarms: Alarm[] | undefined, operator: string | null = "Tiziano") =>
-  render(<AlarmList alarms={alarms} site={site} atMs={T0 + 627_000} operator={operator} />)
+const show = (alarms: Alarm[] | undefined) => render(<AlarmList alarms={alarms} site={site} atMs={T0 + 627_000} />)
 
 it("shows a skeleton, not a list, while the alarms load", () => {
   const { container } = show(undefined)
@@ -65,16 +65,11 @@ it("shows an open alarm in site time, its duration to the picture clock, where i
   expect(screen.getByRole("button", { name: messages.alarms.acknowledge })).toBeEnabled()
 })
 
-it("cannot acknowledge without an operator name", () => {
-  show([open], null)
-  expect(screen.getByRole("button", { name: messages.alarms.acknowledge })).toBeDisabled()
-})
-
-it("acknowledges as the operator and confirms with a toast", () => {
+it("acknowledges as the signed-in operator and confirms with a toast", () => {
   show([open])
   fireEvent.click(screen.getByRole("button", { name: messages.alarms.acknowledge }))
   const [variables, options] = mutate.mock.calls[0]
-  expect(variables).toEqual({ alarmId: "a3f9c2e1-a5", operator: "Tiziano" })
+  expect(variables).toEqual({ alarmId: "a3f9c2e1-a5", operator: OPERATOR })
   options.onSuccess()
   expect(toast.success).toHaveBeenCalledWith(messages.alarms.acknowledged)
 })
@@ -100,7 +95,6 @@ it("drops a closed, acknowledged alarm 15 minutes after it closed", () => {
       alarms={[{ ...open, closed_at_ms: closed, close_reason: "left", ack }]}
       site={site}
       atMs={closed + 900_001}
-      operator="Tiziano"
     />,
   )
   expect(screen.getByText(messages.alarms.none)).toBeInTheDocument()

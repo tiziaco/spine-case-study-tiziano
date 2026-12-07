@@ -9,11 +9,10 @@ type AlarmListProps = {
   alarms: Alarm[] | undefined
   site: Site | undefined // zone names and the timezone
   atMs: number | null // the live picture clock: durations, and the 15-minute filter
-  operator: string | null
 }
 
 // The data comes from the screen, which also gives it to the map: one owner for the alarm list.
-export function AlarmList({ alarms, site, atMs, operator }: AlarmListProps) {
+export function AlarmList({ alarms, site, atMs }: AlarmListProps) {
   if (!alarms || !site) {
     return (
       <div className="space-y-2">
@@ -34,7 +33,6 @@ export function AlarmList({ alarms, site, atMs, operator }: AlarmListProps) {
           zoneName={site.zones.find((zone) => zone.id === alarm.zone_id)?.name ?? alarm.zone_id}
           timeZone={site.timezone}
           atMs={atMs}
-          operator={operator}
         />
       ))}
     </ul>

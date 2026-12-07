@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest"
 import type { Alarm } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
 import { messages } from "@/lib/messages"
+import { objectGlyph } from "@/lib/object-glyph"
 
 import { ObjectMarkers } from "./object-markers"
 
@@ -21,6 +22,7 @@ vi.mock("react-leaflet", () => ({
       data-testid="marker"
       data-icon={props.icon.options.className}
       data-html={props.icon.options.html as string}
+      data-size={String(props.icon.options.iconSize)}
       onMouseEnter={() => props.eventHandlers?.mouseover?.()}
       onMouseLeave={() => props.eventHandlers?.mouseout?.()}
       onClick={() => props.eventHandlers?.click?.()}
@@ -28,8 +30,8 @@ vi.mock("react-leaflet", () => ({
       {props.children}
     </div>
   ),
-  Tooltip: ({ children, permanent }: { children: ReactNode; permanent?: boolean }) => (
-    <span data-testid="tooltip" data-permanent={permanent ? "true" : undefined}>
+  Tooltip: ({ children, permanent, className }: { children: ReactNode; permanent?: boolean; className?: string }) => (
+    <span data-testid="tooltip" data-permanent={permanent ? "true" : undefined} data-class={className}>
       {children}
     </span>
   ),
@@ -103,6 +105,13 @@ it("draws each class by its shape", () => {
   const [droneMarker, personMarker] = screen.getAllByTestId("marker")
   expect(droneMarker).toHaveAttribute("data-icon", "map-object map-object--drone")
   expect(personMarker).toHaveAttribute("data-icon", "map-object map-object--person")
+  expect(droneMarker).toHaveAttribute("data-html", objectGlyph.drone)
+  expect(personMarker).toHaveAttribute("data-html", objectGlyph.person)
+})
+
+it("draws every class at the same size, the bird too", () => {
+  show({ objects: [drone, person, { ...person, id: "b7", object_class: "bird" }] })
+  for (const marker of screen.getAllByTestId("marker")) expect(marker).toHaveAttribute("data-size", "14,14")
 })
 
 it("draws an alarmed object as a numbered pin", () => {
@@ -121,6 +130,15 @@ it("shows the Next up pin's label above it, and the others' on hover only", () =
   expect(nextTip).toHaveTextContent(messages.alarms.pinLabel("drone", "10 s"))
   expect(otherTip).not.toHaveAttribute("data-permanent")
   expect(otherTip).toHaveTextContent(messages.alarms.pinLabel("person", "10 s"))
+})
+
+it("draws an object that left its zone with the left look, labelled with how long ago it left", () => {
+  const left: Alarm = { ...alarm("a4", drone), closed_at_ms: AT - 6_000, close_reason: "left" }
+  pinned({ alarmed: new Map([[drone.id, { alarm: left, look: "left" as const }]]) })
+  expect(screen.getAllByTestId("marker")[0]).toHaveAttribute("data-icon", "alarm-pin alarm-pin--left")
+  const tip = screen.getAllByTestId("tooltip")[0]
+  expect(tip).toHaveTextContent(messages.alarms.pinLeftLabel("drone", "6 s"))
+  expect(tip).toHaveAttribute("data-class", "alarm-label alarm-label--left")
 })
 
 it("rings and labels the highlighted pin", () => {

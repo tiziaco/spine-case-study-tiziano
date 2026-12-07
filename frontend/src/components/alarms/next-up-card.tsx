@@ -9,8 +9,10 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge } from "./alarm-badge"
+import { ObjectPill } from "./object-pill"
 import { ReplayButton, replayOnClick } from "./replay-button"
 import { SeenByChips } from "./seen-by-chips"
+import { StatusPill } from "./status-pill"
 import { useAcknowledge } from "./use-acknowledge"
 
 type NextUpCardProps = {
@@ -30,8 +32,8 @@ type NextUpCardProps = {
 
 // The one alarm to act on now, large. The queue keys it by alarm, so a new alarm is a new card. A click on the card
 // outside its buttons replays it (replayOnClick): a click near Acknowledge that misses it enters review, which Back
-// to live undoes, and never acknowledges. A closed alarm's duration stops at its close, and its close reason
-// replaces "unacknowledged".
+// to live undoes, and never acknowledges. Two pills say what the object is and where it is now (or how the alarm
+// ended). A closed alarm's duration stops at its close.
 // The second click of a double-click on Acknowledge is ignored (useAcknowledge): the next alarm takes this place.
 export function NextUpCard({
   alarm,
@@ -68,7 +70,7 @@ export function NextUpCard({
           <h3 className="truncate text-[22px] leading-tight font-semibold">{zoneName}</h3>
           <p className="text-sm text-fg-muted">
             {/* The message with the time left out, then the time in mono. */}
-            {messages.alarms.entered(alarm.object_class, "")}
+            {messages.alarms.entered("")}
             <span className="font-mono whitespace-nowrap">{time(alarm.opened_at_ms)}</span>
           </p>
         </div>
@@ -76,12 +78,12 @@ export function NextUpCard({
           <p className="font-mono text-2xl font-semibold text-alarm-text tabular-nums">
             {formatDuration(alarm.opened_at_ms, untilMs)}
           </p>
-          <p className="text-xs text-fg-muted">
-            {alarm.closed_at_ms !== null && alarm.close_reason !== null
-              ? messages.alarms.closedAt(alarm.close_reason, time(alarm.closed_at_ms))
-              : messages.alarms.unacknowledged}
-          </p>
+          <p className="text-xs text-fg-muted">{messages.alarms.unacknowledged}</p>
         </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <ObjectPill objectClass={alarm.object_class} size="lg" />
+        <StatusPill alarm={alarm} timeZone={timeZone} atMs={atMs} />
       </div>
       <SeenByChips sensors={alarm.sensors} detecting={detecting} />
       <div className="flex gap-2">

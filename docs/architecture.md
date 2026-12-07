@@ -82,7 +82,7 @@ ack(alarm_id PK → alarm.id, operator, acked_at, acked_at_ms)   -- one ack per 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/site` | Zones (GeoJSON geometry, plus the buffered geometry or `null`), sensors, site timezone. Static: loaded once at startup. |
-| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts`, with its own `at_ms` (default: the live picture): `{at_ms, oldest_at_ms, objects, sensors}`, as the system knew them then; each object has `fresh_sensors`, the sensors updated in the 3 s up to `at_ms`. `oldest_at_ms` is the oldest saved picture, the timeline's left end. A `ts` before the oldest save returns the oldest (the browser learns the left end from the last `tracks` event, up to a tick late), and a `ts` in the future returns the newest; with nothing saved, `at_ms` is `null` and there are no objects. No alarm data: the browser marks an object at `T` from the alarm list, as alarmed when its alarm has `opened_at_ms ≤ T` and `closed_at_ms` is null or `> T`, and as acknowledged when `acked_at_ms ≤ T`. Used on connect and by the timeline. `sensors` has one entry per sensor in `sensors.json`: id, state, since when. |
+| GET | `/api/snapshot?at=<ts>` | The saved picture at or before `ts`, with its own `at_ms` (default: the live picture): `{at_ms, oldest_at_ms, objects, sensors}`, as the system knew them then; each object has `fresh_sensors`, the sensors updated in the 3 s up to `at_ms`. `oldest_at_ms` is the oldest saved picture, the timeline's left end. A `ts` before the oldest save returns the oldest (the browser learns the left end from the last `tracks` event, up to a tick late), and a `ts` in the future returns the newest; with nothing saved, `at_ms` is `null` and there are no objects. No alarm data: the browser marks an object at `T` from the alarm list, as alarmed when its alarm has `opened_at_ms ≤ T` and `closed_at_ms` is null or `> T`, and as acknowledged when `acked_at_ms ≤ T`; after a "left" close it stays marked until `acked_at_ms ≤ T`. Used on connect and by the timeline. `sensors` has one entry per sensor in `sensors.json`: id, state, since when. |
 | GET | `/api/alarms` | Alarm list, each with its ack if any. A closed and acknowledged alarm leaves the list 15 minutes of picture clock after it closed. |
 | POST | `/api/alarms/{id}/ack` | Body `{operator}`. Idempotent: the first ack wins; re-acking returns it. Returns the alarm. |
 | GET | `/api/events` | SSE stream (below). |
@@ -122,7 +122,8 @@ The build produces plain files; the screen itself runs only in the browser.
   at the past never hides a new alarm. *Replay* (card and every row, or a click on the card or row itself) puts the map in review 3 s before the alarm
   opened and keeps that alarm selected while scrubbing; disabled for an alarm older than the saved pictures.
 - **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live
-  objects, neutral grey by shape; an alarmed object is a numbered red pin. Hovering a row highlights its pin and
+  objects, neutral grey by shape; an alarmed object is a numbered red pin, dashed once it has left the zone, until
+  its alarm is acknowledged. The Next up card names the object's class in a pill and says where it is now. Hovering a row highlights its pin and
   dims the rest; hovering a pin highlights its row; Show on map flies to the object. The alarm hovered or replayed is the map's focus: dashed lines run from the
   sensors detecting its object (`fresh_sensors`, last 3 s) to it, live or at `T`, and the object stays labelled
   "Alarm N" outside its alarm. Vector layers only, no tile

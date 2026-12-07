@@ -135,6 +135,12 @@ it("numbers rows with their labels", () => {
   expect(screen.getByLabelText(messages.alarms.label(5))).toHaveTextContent("5")
 })
 
+it("names each row's object in a pill", () => {
+  show(all)
+  const row = within(section(messages.alarms.waiting(1))).getByRole("listitem")
+  expect(within(row).getByText(messages.objectClass.person)).toBeInTheDocument()
+})
+
 it("marks the highlighted row, and highlights from a row", () => {
   const onHighlight = vi.fn()
   show(all, { highlightedAlarmId: "u2", onHighlight })
@@ -262,5 +268,6 @@ it("keeps a row's duration and time on one line, and never truncates the class",
   expect(within(row).getByText("9 min 40 s")).toHaveClass("whitespace-nowrap")
   expect(within(row).getByText(/GMT\+2/)).toHaveClass("whitespace-nowrap")
   expect(within(row).getByText("Restricted core")).toHaveClass("truncate")
-  expect(within(row).getByText(/^person/)).not.toHaveClass("truncate")
+  expect(within(row).getByText(messages.objectClass.person)).not.toHaveClass("truncate")
+  expect(within(row).getByText(messages.objectClass.person)).toHaveClass("whitespace-nowrap")
 })

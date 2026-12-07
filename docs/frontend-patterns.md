@@ -29,7 +29,7 @@ frontend/
       map/                     # site-map.tsx, zone-layer.tsx, sensor-markers.tsx, object-markers.tsx,
                                # alarm-pin.tsx (a numbered alarm), map-focus.tsx (Show on map)
       alarms/                  # alarm-queue.tsx (the groups), next-up-card.tsx, queue-row.tsx, alarm-badge.tsx,
-                               # use-acknowledge.ts (ack + toast)
+                               # object-pill.tsx, status-pill.tsx, use-acknowledge.ts (ack + toast)
       timeline/                # timeline-bar.tsx (the slider and alarm spans), review-bar.tsx (the blue bar in review),
                                # mode-chip.tsx (LIVE + clock, or REVIEW + T)
       connection/              # connection-banner.tsx (useConnectionProblem + the banner), connection-pill.tsx
@@ -48,6 +48,7 @@ frontend/
       highlight.ts             # Highlight: the alarm or sensor the operator points at (list, popover, map)
       time.ts                  # site-time formatting, durations
       map-style.ts             # Leaflet class names, widths and dashes; object and alarm-pin icons (no colours)
+      object-glyph.ts          # each object class's glyph (SVG markup): the map markers and the object pills
       utils.ts                 # cn()
     styles/
       globals.css              # Tailwind entry, fonts, design tokens (light + dark), map CSS; imported in layout.tsx
@@ -233,8 +234,9 @@ export function queueGroups(alarms: Alarm[], atMs: number | null): QueueGroups
 // Returns `prev` itself when nothing is new. useAlarmLabels keeps the map in state (see "Alarm queue").
 export function assignLabels(prev: AlarmLabels, alarms: Alarm[]): AlarmLabels
 
-// Object id → { alarm, look }; an unacknowledged alarm wins, then the oldest opened. atMs null: from open alarms
-// (live). atMs = T: as of T (review), see "Live and review mode".
+// Object id → { alarm, look }; an unacknowledged alarm inside its zone wins, then one that left, then an
+// acknowledged one, then the oldest opened. atMs null (live): from open alarms, and from alarms closed as "left" and
+// not acknowledged. atMs = T: as of T (review), see "Live and review mode".
 export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmMark>
 
 // The timeline's spans: numbered alarms over the range, clipped, in at most 3 lanes (no free lane: the third).
@@ -517,7 +519,8 @@ const alarmed = useMemo(
   rewrite it. That is why past snapshots are cached for good.
 - **Marking at T**, from the alarm list: an object is alarmed when its alarm has `opened_at_ms ≤ T` and
   `closed_at_ms` is null or `> T` (the closed time is the first second outside the zone), and drawn as
-  acknowledged when `ack.acked_at_ms ≤ T`. `T` here is the time of the picture on screen, which differs from the
+  acknowledged when `ack.acked_at_ms ≤ T`. After a "left" close it stays marked, with the left look, until
+  `ack.acked_at_ms ≤ T` (never, while unacknowledged). `T` here is the time of the picture on screen, which differs from the
   slider's `T` only inside a feed gap. The marking reads the cached list, which only `visibleAlarms` filters for
   display, so an alarm stays in it until the list is fetched again. One case loses a marking: the operator stays in
   review until `T` is more than 15 minutes behind live, and the browser's event stream then reconnects. The fetch
@@ -620,14 +623,18 @@ const focusedId = review?.alarmId ?? null                        // the map foll
 
 Alarms are a work queue (`components/alarms/`):
 
-- **Next up** (`NextUpCard`): the oldest unacknowledged alarm, open or closed, large: number badge, zone, class and
-  entered time, duration to the live picture clock, the seen-by chips, then a 44 px *Acknowledge*, a 44 px *Replay*
+- **Next up** (`NextUpCard`): the oldest unacknowledged alarm, open or closed, large: number badge, zone, entered
+  time, duration to the live picture clock, two pills (below), the seen-by chips, then a 44 px *Acknowledge*, a 44 px *Replay*
   and a 44 px *Show on map* icon button (shadcn Tooltip). A click on the card, or on a queue row, outside its buttons
   is its *Replay* (`replayOnClick`, a pointer cursor only when the alarm can be replayed): the hover ring reads as
   "click me". A click on a button inside goes to that button alone, so a click that misses *Acknowledge* enters
   review and never acknowledges. Mouse only: the keyboard has the Replay button, and the card stays an `article`
-  because it holds buttons. A closed Next up shows its close reason and time, and its duration stops at the close.
-  No shortcut.
+  because it holds buttons. A closed Next up's duration stops at the close. No shortcut.
+- **Object and status pills.** `ObjectPill` names the object's class with its map glyph (`lib/object-glyph.ts`),
+  neutral: on the Next up card (large) and on every queue row (small). `StatusPill`, on the Next up card
+  only, says where the object is, with the pin's look: "Inside the zone" (solid red dot) while open, "Left the zone
+  12 s ago" (dashed red ring; "at <time>" with no picture clock) after a "left" close, "Lost at" or "Interrupted
+  at <time>" (grey ring: no pin to find) otherwise. The right column of the card always says "unacknowledged".
   The queue keys the card by alarm. `useAcknowledge` ignores a click with `detail > 1` (the click count; 0 from the
   keyboard), so the second click of a double-click cannot acknowledge the alarm that slid into place, unseen: the next
   card, or the next row under *Ack*. A single click is never dropped.
@@ -707,16 +714,22 @@ react-leaflet on Leaflet.
   `pathOptions` nested, adds it to the map, and only then applies `pathOptions` with `setStyle`, too late for the
   class. So sensors pass their style as the marker's own props, and the key holds the look
   (`${id}:${state}:${highlighted}`): a new look is a new marker, which also drops a recovered sensor's dash.
-- **Neutral unless alarmed.** Zones and buffers grey, objects grey by shape (drone diamond, person disc, vehicle
-  square, bird small dot, unknown dashed ring); shapes are drawn by `::before`, because Leaflet positions a marker
-  with an inline `transform`. Sensors grey; booting amber, silent amber and dashed. A decorative 50 px grid on the
+- **Neutral unless alarmed.** Zones and buffers grey, objects grey by glyph, all in one 14 px box with the same
+  weight (`lib/object-glyph.ts`): drone a filled diamond, person a filled disc, vehicle a filled wide bar, bird a
+  wing stroke, unknown a dashed ring around a dot. The glyphs are SVG markup in `currentColor`, put in each marker
+  by its `DivIcon` and in the object pill, so the map and the cards draw a class the same way; the map paints them
+  `--object`, the pills `--fg`. Sensors grey; booting amber, silent amber and dashed. A decorative 50 px grid on the
   map ground (fixed, not metric: the scale bar gives distance).
 - **Alarm pins** (`AlarmPin`): an alarmed object is a numbered disc, solid red until acknowledged, then a red
-  outline, above the others (`zIndexOffset`). `alarmPinIcon` caches its icons, so react-leaflet calls `setIcon`
+  outline, above the others (`zIndexOffset`). An object that left its zone while its alarm is unacknowledged keeps
+  its pin with a dashed red outline (`alarm-pin--left`) and an outlined label "drone · left 12 s ago" (from the
+  close to the clock of the picture on screen), until the alarm is acknowledged or the object ends: the operator
+  asked to acknowledge it can still find it. `alarmPinIcon` caches its icons, so react-leaflet calls `setIcon`
   only when the look changes. A click selects its alarm (see Review). The Next up pin and the replayed one keep
   their label above them ("person 10 s");
   the others show it on hover. Leaflet fixes a tooltip's `permanent` when it creates it, so the two kinds are two
-  `Tooltip`s with different keys. A closed alarm marks nothing.
+  `Tooltip`s with different keys, and the left label (its own className) a third. A closed alarm marks nothing,
+  except the left look above.
 - **The focused alarm and object.** `SiteMap` takes `focusedAlarmId` (the replayed alarm; `null` in live and in
   review by dragging) and `focusedObject` (the object of the picture on screen with the alarm's `object_id`, or
   `null`). The pin ring and label, and the fading of other objects, follow the focused alarm. A focused object that is not a pin in the picture on screen (in review
@@ -840,8 +853,9 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 - **Pure functions first**: `upsertAlarm`, `queueGroups` (Next up, Waiting, In hand, Closed newest first),
   `assignLabels` (opened order, the same map on a refetch, never a reused number), `alarmSpans` (clipping, lane
   reuse, the fourth span in the third lane), `visibleAlarms` (the 15-minute edge, no clock), `alarmedObjects`
-  (live: unacknowledged wins, then the oldest, closed ignored; at `T`: the first alarm, opened 131 s and
-  closed 153 s, marked from 131 s through 152 s, acknowledged from the ack's picture time), `timelineRange` (a full
+  (live: inside and unacknowledged wins, then left, then acknowledged, then the oldest; closed as "left" and
+  unacknowledged marked as left, any other close ignored; at `T`: the first alarm, opened 131 s and closed 153 s,
+  marked from 131 s through 152 s, left from 153 s until the ack's picture time, acknowledged from it), `timelineRange` (a full
   window, after a restart, after a gap, a single save, no clock, a clock behind the saves), `roundToSecond`,
   `applyEvent` for `tracks` and `alarm` (on a
   real `QueryClient`), the time formatters (the fuel-store alarm: `02:59:15 GMT+2` to `02:00:48 GMT+1`, 93 s; a
@@ -852,11 +866,11 @@ Vitest globals are off, so `vitest.setup.ts` registers Testing Library's `cleanu
 - **Components that branch**: the timeline bar (one debounced, rounded `T`; release sends at once; the right end
   returns to live, also after it moved on; the thumb in live, in review and behind the left end; labels across the
   offset change; disabled with no range; alarm spans in their lanes; the Live button), the review bar (one case per
-  line of text), the Next up card (its times, ack as the signed-in operator, Show on map, highlight, a closed alarm's
-  reason instead of a running duration), the alarm queue (loading, empty, the four groups, numbers, the highlighted
+  line of text), the Next up card (its times, ack as the signed-in operator, Show on map, highlight, the object and status pills
+  for open, left, lost and interrupted, a closed alarm's duration stopped at the close), the alarm queue (loading, empty, the four groups, numbers, the highlighted
   row, an unknown zone), the sensors pill (count, amber, the popover's order and times, highlight, no picture, last
-  known), the theme menu, the top bar's order, the mode chip, object markers (shapes, numbered pins, the Next up and
-  highlighted labels, pin → row), `MapFocus` (one flight per request), the screen (the hooks' `enabled`, the
+  known), the theme menu, the top bar's order, the mode chip, object markers (shapes, numbered pins, the left pin
+  and its label, the Next up and highlighted labels, pin → row), `MapFocus` (one flight per request), the screen (the hooks' `enabled`, the
   signed-in operator; review and back to live, the queue unchanged in review, the marking as of the picture on
   screen, the banner in review, the blue frame, the amber hatch; the sensors pill live in review while the markers
   follow `T`; Next up, row → pin, Show on map with and without the object), `useConnectionProblem` (live,

@@ -49,7 +49,12 @@ export function AlarmPin({ object, mark, label, ring, showLabel, atMs, onHighlig
     }),
     [onMouseEnter, onMouseLeave],
   )
-  const text = messages.alarms.pinLabel(object.object_class, formatDuration(alarm.opened_at_ms, atMs ?? alarm.last_seen_at_ms))
+  // Out of its zone: how long ago it left. Otherwise: how long it has been inside.
+  const leftAtMs = look === "left" ? alarm.closed_at_ms : null
+  const left = leftAtMs !== null
+  const text = left
+    ? messages.alarms.pinLeftLabel(object.object_class, formatDuration(leftAtMs, atMs ?? leftAtMs))
+    : messages.alarms.pinLabel(object.object_class, formatDuration(alarm.opened_at_ms, atMs ?? alarm.last_seen_at_ms))
   return (
     <Marker
       position={[object.lat, object.lon]}
@@ -58,7 +63,14 @@ export function AlarmPin({ object, mark, label, ring, showLabel, atMs, onHighlig
       eventHandlers={eventHandlers}
     >
       {showLabel ? (
-        <Tooltip key="label" permanent direction="top" offset={[0, -14]} className="alarm-label">
+        // Leaflet reads a tooltip's className only when it creates it: a new look is a new tooltip (the key).
+        <Tooltip
+          key={left ? "label-left" : "label"}
+          permanent
+          direction="top"
+          offset={[0, -14]}
+          className={left ? "alarm-label alarm-label--left" : "alarm-label"}
+        >
           {text}
         </Tooltip>
       ) : (

@@ -49,13 +49,21 @@ const show = (props: Partial<Parameters<typeof NextUpCard>[0]> = {}) =>
     />,
   )
 
-it("shows the zone, class, entered time in site time and the duration to the picture clock", () => {
+it("shows the zone, entered time in site time and the duration to the picture clock", () => {
   show()
   const card = screen.getByRole("article")
   expect(card).toHaveTextContent("Fuel store")
-  expect(card).toHaveTextContent(messages.alarms.entered("person", "02:59:15 GMT+2"))
+  expect(card).toHaveTextContent(messages.alarms.entered("02:59:15 GMT+2"))
   expect(card).toHaveTextContent("1 min 12 s")
   expect(screen.getByLabelText(messages.alarms.label(4))).toHaveTextContent("4")
+})
+
+it("names the object in a pill, and says it is inside the zone while the alarm is open", () => {
+  show()
+  expect(screen.getByText(messages.objectClass.person)).toBeInTheDocument()
+  const status = screen.getByText(messages.alarms.status.inside)
+  expect(status.closest("[data-look]")).toHaveAttribute("data-look", "inside")
+  expect(screen.getByRole("article")).toHaveTextContent(messages.alarms.unacknowledged)
 })
 
 it("lists who saw it as chips in id order, filled while detecting now", () => {
@@ -110,15 +118,30 @@ it("highlights its pin while hovered or with keyboard focus", () => {
   expect(onHighlight).toHaveBeenLastCalledWith(open.id, false)
 })
 
-it("shows a closed, unacknowledged alarm's reason and time, not a running duration", () => {
+it("says how long ago a closed, unacknowledged alarm's object left, and stops the duration at the close", () => {
   const closedAt = open.opened_at_ms + 22_000
   show({ alarm: { ...open, closed_at_ms: closedAt, close_reason: "left" }, atMs: open.opened_at_ms + 300_000 })
   const card = screen.getByRole("article")
-  expect(card).toHaveTextContent(messages.alarms.closedAt("left", formatSiteTime(closedAt, TZ)))
+  const status = screen.getByText(messages.alarms.status.left("4 min 38 s"))
+  expect(status.closest("[data-look]")).toHaveAttribute("data-look", "left")
   expect(card).toHaveTextContent("22 s")
   expect(card).not.toHaveTextContent("5 min 0 s")
-  expect(card).not.toHaveTextContent(messages.alarms.unacknowledged)
+  expect(card).toHaveTextContent(messages.alarms.unacknowledged)
+  expect(card).not.toHaveTextContent(messages.alarms.closedAt("left", formatSiteTime(closedAt, TZ)))
   expect(screen.getByRole("button", { name: messages.alarms.acknowledge })).toBeEnabled()
+})
+
+it("says when it left when there is no picture clock", () => {
+  const closedAt = open.opened_at_ms + 22_000
+  show({ alarm: { ...open, closed_at_ms: closedAt, close_reason: "left" }, atMs: null })
+  expect(screen.getByText(messages.alarms.status.leftAt(formatSiteTime(closedAt, TZ)))).toBeInTheDocument()
+})
+
+it.each(["lost", "interrupted"] as const)("says when an alarm closed as %s, in grey", (reason) => {
+  const closedAt = open.opened_at_ms + 22_000
+  show({ alarm: { ...open, closed_at_ms: closedAt, close_reason: reason }, atMs: open.opened_at_ms + 300_000 })
+  const status = screen.getByText(messages.alarms.status[reason](formatSiteTime(closedAt, TZ)))
+  expect(status.closest("[data-look]")).toHaveAttribute("data-look", "ended")
 })
 
 // A double-click on Acknowledge: the first click acknowledges A, the next alarm takes the card in the same place,

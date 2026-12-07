@@ -6,6 +6,7 @@ import { formatDuration, formatSiteTime } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AlarmBadge, badgeTone } from "./alarm-badge"
+import { ObjectPill } from "./object-pill"
 import { ReplayButton, replayOnClick } from "./replay-button"
 import { useAcknowledge } from "./use-acknowledge"
 
@@ -60,8 +61,9 @@ export function QueueRow({
         <AlarmBadge label={label} tone={badgeTone(alarm)} size="sm" />
         <div className="min-w-0 grow">
           <p className="truncate font-medium">{zoneName}</p>
-          <p className="text-xs text-fg-muted">
-            {alarm.object_class} · <span className="font-mono whitespace-nowrap">{time(alarm.opened_at_ms)}</span>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+            <ObjectPill objectClass={alarm.object_class} size="sm" />
+            <span className="font-mono whitespace-nowrap">{time(alarm.opened_at_ms)}</span>
           </p>
         </div>
         <span className="font-mono whitespace-nowrap text-fg-muted tabular-nums">{formatDuration(alarm.opened_at_ms, untilMs)}</span>

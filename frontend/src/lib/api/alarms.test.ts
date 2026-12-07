@@ -98,6 +98,28 @@ describe("alarmedObjects", () => {
     const newer = alarm({ id: "2", object_id: "x", opened_at_ms: 900 })
     expect(alarmedObjects([newer, older], null).get("x")?.alarm).toBe(older)
   })
+
+  it("keeps marking an object that left its zone until the alarm is acknowledged", () => {
+    const left = { closed_at_ms: 2000, close_reason: "left" as const }
+    const looks = alarmedObjects([
+      alarm({ id: "1", object_id: "x", ...left }),
+      alarm({ id: "2", object_id: "y", ...left, ack }),
+      alarm({ id: "3", object_id: "z", closed_at_ms: 2000, close_reason: "lost" }),
+      alarm({ id: "4", object_id: "w", closed_at_ms: 2000, close_reason: "interrupted" }),
+    ], null)
+    expect([...looks].map(([id, mark]) => [id, mark.look])).toEqual([["x", "left"]])
+  })
+
+  it("puts an alarm inside its zone before one that left, and one that left before an acknowledged one", () => {
+    const left = { closed_at_ms: 800, close_reason: "left" as const }
+    const inside = alarm({ id: "1", object_id: "x", opened_at_ms: 900 })
+    const xLeft = alarm({ id: "2", object_id: "x", opened_at_ms: 500, ...left })
+    const yAcked = alarm({ id: "3", object_id: "y", opened_at_ms: 500, ack })
+    const yLeft = alarm({ id: "4", object_id: "y", opened_at_ms: 600, ...left })
+    const marks = alarmedObjects([xLeft, inside, yAcked, yLeft], null)
+    expect(marks.get("x")).toEqual({ alarm: inside, look: "unacknowledged" })
+    expect(marks.get("y")).toEqual({ alarm: yLeft, look: "left" })
+  })
 })
 
 describe("alarmedObjects at T", () => {
@@ -106,17 +128,26 @@ describe("alarmedObjects at T", () => {
   const first = alarm({ object_id: "drone", opened_at_ms: s(131), closed_at_ms: s(153), close_reason: "left" })
 
   it.each([
-    [130, false],
-    [131, true], // from its opened time, 2 s before it was raised
-    [152, true],
-    [153, false], // the closed time is the first second outside the zone
-  ])("at %i s the drone is marked: %s", (second, marked) => {
-    expect(alarmedObjects([first], s(second)).has("drone")).toBe(marked)
+    [130, undefined],
+    [131, "unacknowledged"], // from its opened time, 2 s before it was raised
+    [152, "unacknowledged"],
+    [153, "left"], // the closed time is the first second outside the zone
+    [900, "left"], // never acknowledged
+  ])("at %i s the drone is marked: %s", (second, look) => {
+    expect(alarmedObjects([first], s(second)).get("drone")?.look).toBe(look)
   })
-  it("is acknowledged from the ack's picture time on, unacknowledged before", () => {
+  it("is acknowledged from the ack's picture time on, unacknowledged before, and unmarked once it left", () => {
     const acked = { ...first, ack: { ...ack, acked_at_ms: s(140) } }
-    const looks = [139, 140, 152].map((second) => alarmedObjects([acked], s(second)).get("drone")?.look)
-    expect(looks).toEqual(["unacknowledged", "acknowledged", "acknowledged"])
+    const looks = [139, 140, 152, 153].map((second) => alarmedObjects([acked], s(second)).get("drone")?.look)
+    expect(looks).toEqual(["unacknowledged", "acknowledged", "acknowledged", undefined])
+  })
+  it("marks an object that left only until the ack's picture time", () => {
+    const ackedLater = { ...first, ack: { ...ack, acked_at_ms: s(170) } }
+    const looks = [160, 170].map((second) => alarmedObjects([ackedLater], s(second)).get("drone")?.look)
+    expect(looks).toEqual(["left", undefined])
+  })
+  it("does not mark an object whose alarm closed as lost", () => {
+    expect(alarmedObjects([{ ...first, close_reason: "lost" }], s(153)).has("drone")).toBe(false)
   })
   it("marks an alarm that is still open, from its opened time", () => {
     const open = alarm({ object_id: "drone", opened_at_ms: s(131) })

@@ -31,8 +31,9 @@ export type Alarm = {
   ack: Ack | null
 }
 
-// How an object with an open alarm is drawn on the map.
-export type AlarmLook = "unacknowledged" | "acknowledged"
+// How an alarmed object is drawn on the map: inside its zone, unacknowledged or acknowledged; or out of the zone it
+// left, while its alarm is still unacknowledged.
+export type AlarmLook = "unacknowledged" | "acknowledged" | "left"
 
 // The alarm an object is marked with, and how it looks.
 export type AlarmMark = { alarm: Alarm; look: AlarmLook }
@@ -130,27 +131,36 @@ export function queueGroups(alarms: Alarm[], atMs: number | null): QueueGroups {
   }
 }
 
-// Object id → the alarm it is marked with and how to draw it. Live (`atMs` null): from open alarms. At T: as of T,
-// from the alarm's opened time until its closed time (the first second outside the zone), acknowledged from the
-// ack's picture time on. An object with several takes an unacknowledged one if any, then the oldest opened.
+// Which look wins when an object has several alarms: the one that needs acting on first.
+const LOOK_RANK: Record<AlarmLook, number> = { unacknowledged: 0, left: 1, acknowledged: 2 }
+
+// Object id → the alarm it is marked with and how to draw it. Live (`atMs` null): from open alarms, and from alarms
+// closed as "left" and not acknowledged (the operator still has to find the object). At T: as of T, from the alarm's
+// opened time until its closed time (the first second outside the zone), acknowledged from the ack's picture time
+// on; after a "left" close, until the ack's picture time. An object with several takes an unacknowledged one inside
+// its zone if any, then one that left, then the oldest opened.
 export function alarmedObjects(alarms: Alarm[], atMs: number | null): Map<string, AlarmMark> {
   const marks = new Map<string, AlarmMark>()
   for (const a of alarms) {
-    const counts =
-      atMs === null
-        ? a.closed_at_ms === null
-        : a.opened_at_ms <= atMs && (a.closed_at_ms === null || a.closed_at_ms > atMs)
-    if (!counts) continue
-    const acked = a.ack !== null && (atMs === null || a.ack.acked_at_ms <= atMs)
-    const mark: AlarmMark = { alarm: a, look: acked ? "acknowledged" : "unacknowledged" }
+    const look = lookAt(a, atMs)
+    if (look === null) continue
     const held = marks.get(a.object_id)
     const wins =
       !held ||
-      (mark.look === "unacknowledged" && held.look === "acknowledged") ||
-      (mark.look === held.look && a.opened_at_ms < held.alarm.opened_at_ms)
-    if (wins) marks.set(a.object_id, mark)
+      LOOK_RANK[look] < LOOK_RANK[held.look] ||
+      (look === held.look && a.opened_at_ms < held.alarm.opened_at_ms)
+    if (wins) marks.set(a.object_id, { alarm: a, look })
   }
   return marks
+}
+
+// How the alarm marks its object at `atMs` (null: live), or null when it does not.
+function lookAt(a: Alarm, atMs: number | null): AlarmLook | null {
+  const now = atMs ?? Infinity
+  if (a.opened_at_ms > now) return null
+  const acked = a.ack !== null && a.ack.acked_at_ms <= now
+  if (a.closed_at_ms === null || a.closed_at_ms > now) return acked ? "acknowledged" : "unacknowledged"
+  return a.close_reason === "left" && !acked ? "left" : null
 }
 
 // An alarm on the timeline: from its opened time to its closed time (or the right end while open), in one of

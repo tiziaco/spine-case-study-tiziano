@@ -3,6 +3,7 @@ import { DivIcon, type PathOptions } from "leaflet"
 import type { AlarmLook } from "@/lib/api/alarms"
 import type { SensorHealth } from "@/lib/api/picture"
 import type { ObjectClass } from "@/lib/api/site"
+import { objectGlyph } from "@/lib/object-glyph"
 
 // Leaflet layers are styled by CSS classes (globals.css, "Map"), which read the theme's tokens: a theme switch is
 // pure CSS and never restyles a layer. Here only what is not a colour: class names, widths, dashes, sizes.
@@ -33,34 +34,34 @@ export function sensorStyle(state: SensorHealth["state"], highlighted: boolean):
   }
 }
 
-// By shape, so the operator can tell a drone from a bird at a glance: drone diamond, person disc, vehicle square,
-// bird small dot, unknown dashed ring. One constant per class: react-leaflet only calls setIcon when the icon object
-// changes, so a 1 Hz update never touches the DOM of a marker. Anchored at the centre (Leaflet's default).
+// By glyph (lib/object-glyph.ts), so the operator can tell a drone from a bird at a glance; every class the same
+// 14 px. One constant per class: react-leaflet only calls setIcon when the icon object changes, so a 1 Hz update never
+// touches the DOM of a marker. Anchored at the centre (Leaflet's default).
 export const objectIcon: Record<ObjectClass, DivIcon> = {
-  drone: objectDivIcon("drone", 12),
-  person: objectDivIcon("person", 12),
-  vehicle: objectDivIcon("vehicle", 12),
-  bird: objectDivIcon("bird", 6),
-  unknown: objectDivIcon("unknown", 12),
+  drone: objectDivIcon("drone"),
+  person: objectDivIcon("person"),
+  vehicle: objectDivIcon("vehicle"),
+  bird: objectDivIcon("bird"),
+  unknown: objectDivIcon("unknown"),
 }
 
-// The object a focused alarm is about, outside that alarm's life (before it opens, after it closes): the same shape
+// The object a focused alarm is about, outside that alarm's life (before it opens, after it closes): the same glyph
 // plus a neutral ring (CSS). Its own constant set, since a changed className is a new layer, not an update.
 export const focusedObjectIcon: Record<ObjectClass, DivIcon> = {
-  drone: objectDivIcon("drone", 12, true),
-  person: objectDivIcon("person", 12, true),
-  vehicle: objectDivIcon("vehicle", 12, true),
-  bird: objectDivIcon("bird", 6, true),
-  unknown: objectDivIcon("unknown", 12, true),
+  drone: objectDivIcon("drone", true),
+  person: objectDivIcon("person", true),
+  vehicle: objectDivIcon("vehicle", true),
+  bird: objectDivIcon("bird", true),
+  unknown: objectDivIcon("unknown", true),
 }
 
-function objectDivIcon(objectClass: ObjectClass, size: number, focused = false): DivIcon {
+function objectDivIcon(objectClass: ObjectClass, focused = false): DivIcon {
   const className = `map-object map-object--${objectClass}${focused ? " map-object--focused" : ""}`
-  return new DivIcon({ className, html: "", iconSize: [size, size] })
+  return new DivIcon({ className, html: objectGlyph[objectClass], iconSize: [14, 14] })
 }
 
-// An alarmed object: its alarm's number in a disc, solid red until acknowledged, then a red outline; `ring` while its
-// row is highlighted. Cached, so the same inputs give the same icon object: react-leaflet calls setIcon (rebuilding
+// An alarmed object: its alarm's number in a disc, solid red until acknowledged, then a red outline; a dashed red
+// outline once it has left the zone, while unacknowledged; `ring` while its row is highlighted. Cached, so the same inputs give the same icon object: react-leaflet calls setIcon (rebuilding
 // the marker's element) only when the icon object changes, not at every 1 Hz update.
 const alarmPinIcons = new Map<string, DivIcon>()
 

@@ -46,14 +46,25 @@ export const messages = {
     replayAlarm: (n: number) => `Replay alarm ${n}`,
     replayUnavailable: "No saved pictures from when it opened", // past the 15 minutes kept, or lost in a restart
     label: (n: number) => `Alarm ${n}`,
-    entered: (objectClass: string, time: string) => `${objectClass} · entered ${time}`,
+    entered: (time: string) => `Entered ${time}`,
+    // The Next up card's status pill: where the object is, or how the alarm ended.
+    status: {
+      inside: "Inside the zone",
+      left: (duration: string) => `Left the zone ${duration} ago`,
+      leftAt: (time: string) => `Left the zone at ${time}`, // no picture clock
+      lost: (time: string) => `Lost at ${time}`,
+      interrupted: (time: string) => `Interrupted at ${time}`,
+    },
     seenByCaption: "Seen by",
     sensorChip: (id: string, detecting: boolean) => `${id} · ${detecting ? "detecting" : "saw it"}`,
     pinLabel: (objectClass: string, duration: string) => `${objectClass} ${duration}`,
+    pinLeftLabel: (objectClass: string, duration: string) => `${objectClass} · left ${duration} ago`, // out of its zone, unacknowledged
     pinSelectHint: "click to replay", // after the pin label, on hover
     closedAt: (reason: string, time: string) => `${reason} at ${time}`,
     acknowledgedBy: (operator: string, time: string) => `acknowledged by ${operator} at ${time}`,
   },
+  // The object pill on the alarm card and rows.
+  objectClass: { drone: "Drone", person: "Person", vehicle: "Vehicle", bird: "Bird", unknown: "Unknown" },
   sensors: {
     title: "Sensors",
     pill: (ok: number, total: number) => `Sensors ${ok} of ${total} ok`,

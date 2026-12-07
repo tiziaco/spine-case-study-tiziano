@@ -340,8 +340,10 @@ describe("OperatorScreen", () => {
     expect(screen.getByRole("article")).toHaveTextContent(duration)
   })
   it("marks objects as of the picture on screen", () => {
-    liveScreen(frame(s(140), [drone]), [first]) // T is 160 s, in a feed gap: the picture is from 140 s
-    expect(screen.getByTestId("site-map")).toHaveTextContent("0 alarmed") // live: the alarm is closed
+    // Acknowledged at 150 s: an object that left its zone stays marked only until then.
+    const acked = { ...first, ack: { operator: "Tiziano", acked_at: "2026-10-25T00:52:30Z", acked_at_ms: s(150) } }
+    liveScreen(frame(s(140), [drone]), [acked]) // T is 160 s, in a feed gap: the picture is from 140 s
+    expect(screen.getByTestId("site-map")).toHaveTextContent("0 alarmed") // live: closed and acknowledged
     review(s(160))
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 alarmed") // open at 140 s, closed by 160 s
   })

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
@@ -47,6 +47,7 @@ const show = (props: Partial<Parameters<typeof NextUpCard>[0]> = {}) =>
       replayStartMs={T0 + 552_000}
       replaying={false}
       onReplay={() => {}}
+      detecting={["tower-e"]}
       {...props}
     />,
   )
@@ -57,8 +58,24 @@ it("shows the zone, class, entered time in site time and the duration to the pic
   expect(card).toHaveTextContent("Fuel store")
   expect(card).toHaveTextContent(messages.alarms.entered("person", "02:59:15 GMT+2"))
   expect(card).toHaveTextContent("1 min 12 s")
-  expect(card).toHaveTextContent(messages.alarms.seenBy(["tower-e", "tower-n"]))
   expect(screen.getByLabelText(messages.alarms.label(4))).toHaveTextContent("4")
+})
+
+it("lists who saw it as chips in id order, filled while detecting now", () => {
+  show({ alarm: { ...open, sensors: ["tower-n", "rf-1", "tower-e"] }, detecting: ["tower-e"] })
+  const chips = within(screen.getByRole("list", { name: messages.alarms.seenByCaption })).getAllByRole("listitem")
+  expect(chips.map((c) => c.textContent)).toEqual(["rf-1", "tower-e", "tower-n"])
+  expect(screen.getByLabelText(messages.alarms.sensorChip("tower-e", true))).toHaveAttribute("data-detecting", "true")
+  expect(screen.getByLabelText(messages.alarms.sensorChip("rf-1", false))).toHaveAttribute("data-detecting", "false")
+})
+it("shows plain chips in review", () => {
+  show({ detecting: null })
+  expect(screen.getByRole("list", { name: messages.alarms.seenByCaption }).querySelector('[data-detecting="true"]')).toBeNull()
+  expect(screen.queryByLabelText(messages.alarms.sensorChip("tower-e", false))).toBeNull()
+})
+it("keeps the entered time on one line", () => {
+  show()
+  expect(screen.getByText("02:59:15 GMT+2")).toHaveClass("whitespace-nowrap")
 })
 
 it("acknowledges as the signed-in operator and toasts", () => {

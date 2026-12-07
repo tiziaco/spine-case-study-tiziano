@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils"
 
 import { AlarmBadge } from "./alarm-badge"
 import { ReplayButton } from "./replay-button"
+import { SeenByChips } from "./seen-by-chips"
 import { useAcknowledge } from "./use-acknowledge"
 
 type NextUpCardProps = {
@@ -25,6 +26,7 @@ type NextUpCardProps = {
   replayStartMs: number | null // null: opened before the timeline's left end
   replaying: boolean // this alarm is the one being replayed
   onReplay: (alarm: Alarm) => void
+  detecting: readonly string[] | null // who sees it now (live); null in review
 }
 
 // How long a new card ignores Acknowledge: the second click of a double-click on the previous card's button must not
@@ -46,6 +48,7 @@ export function NextUpCard({
   replayStartMs,
   replaying,
   onReplay,
+  detecting,
 }: NextUpCardProps) {
   const { acknowledge, isPending } = useAcknowledge(alarm)
   const highlightHandlers = useHighlightWhileActive(alarm.id, onHighlight)
@@ -72,7 +75,7 @@ export function NextUpCard({
           <p className="text-sm text-fg-muted">
             {/* The message with the time left out, then the time in mono. */}
             {messages.alarms.entered(alarm.object_class, "")}
-            <span className="font-mono">{time(alarm.opened_at_ms)}</span>
+            <span className="font-mono whitespace-nowrap">{time(alarm.opened_at_ms)}</span>
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -86,7 +89,7 @@ export function NextUpCard({
           </p>
         </div>
       </div>
-      <p className="text-sm text-fg-muted">{messages.alarms.seenBy(alarm.sensors)}</p>
+      <SeenByChips sensors={alarm.sensors} detecting={detecting} />
       <div className="flex gap-2">
         <Button
           className="h-11 flex-1 bg-alarm text-base font-semibold text-on-alarm hover:bg-alarm/85"

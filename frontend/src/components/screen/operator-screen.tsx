@@ -24,6 +24,7 @@ import {
 } from "@/lib/api/alarms"
 import { useEventStream } from "@/lib/api/events"
 import {
+  objectOf,
   type PictureObject,
   type SensorHealth,
   sensorRows,
@@ -38,6 +39,7 @@ import { messages } from "@/lib/messages"
 // One constant each, so an empty picture or list is not a new array every render.
 const NO_OBJECTS: PictureObject[] = []
 const NO_ALARMS: Alarm[] = []
+const NO_IDS: string[] = []
 const NO_SENSORS: SensorHealth[] = []
 const NO_SPANS: AlarmSpan[] = []
 
@@ -116,6 +118,8 @@ export function OperatorScreen() {
             range={range}
             replayingAlarmId={review?.alarmId ?? null}
             onReplay={replay}
+            // From the live picture: in review there is no "now", so the chips are plain.
+            nextDetecting={review === null ? (objectOf(groups?.next, live.data)?.fresh_sensors ?? NO_IDS) : null}
           />
         </aside>
         {/* Leaflet needs a sized container: the map fills this cell absolutely. */}

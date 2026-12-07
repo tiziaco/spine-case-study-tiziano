@@ -61,6 +61,7 @@ const show = (alarms: Alarm[] | undefined, props: Partial<Parameters<typeof Alar
       range={range}
       replayingAlarmId={null}
       onReplay={() => {}}
+      nextDetecting={[]}
       {...props}
     />,
   )
@@ -153,6 +154,7 @@ it("clears the highlight when the hovered card's alarm is acknowledged and anoth
       range={range}
       replayingAlarmId={null}
       onReplay={() => {}}
+      nextDetecting={[]}
     />,
   )
   expect(screen.getByRole("article")).toHaveTextContent("Restricted core")

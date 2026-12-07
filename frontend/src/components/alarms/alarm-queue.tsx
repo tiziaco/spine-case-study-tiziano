@@ -22,6 +22,7 @@ type AlarmQueueProps = {
   range: TimelineRange | null // the timeline's: where each alarm's replay can start
   replayingAlarmId: string | null
   onReplay: (alarm: Alarm) => void
+  nextDetecting: readonly string[] | null // the Next up object's sensors now; null in review
 }
 
 // The alarms as a work queue: Next up (the oldest unacknowledged), Waiting (the other unacknowledged), In hand
@@ -38,6 +39,7 @@ export function AlarmQueue({
   range,
   replayingAlarmId,
   onReplay,
+  nextDetecting,
 }: AlarmQueueProps) {
   if (!groups || !site) {
     return (
@@ -85,6 +87,7 @@ export function AlarmQueue({
             replayStartMs={replayStart(next, range)}
             replaying={next.id === replayingAlarmId}
             onReplay={onReplay}
+            detecting={nextDetecting}
           />
         ) : (
           <p className="text-sm text-fg-muted">{messages.alarms.nothingToAck}</p>

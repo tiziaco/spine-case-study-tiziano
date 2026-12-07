@@ -77,6 +77,8 @@ export function SiteMap({
           labels={labels}
           nextAlarmId={nextAlarmId}
           highlightedAlarmId={focusedAlarmId}
+          focusedObjectId={focusedObject?.id ?? null}
+          focusedLabel={focusedAlarmId === null ? null : (labels.get(focusedAlarmId) ?? null)}
           atMs={atMs}
           onHighlight={(id) => onHighlight(id === null ? null : { kind: "alarm", id })}
         />

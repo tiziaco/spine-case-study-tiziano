@@ -234,8 +234,13 @@
   background: transparent;
   border: 1.5px dashed var(--object);
 }
-.site-map.has-highlight .map-object {
+.site-map.has-highlight .map-object:not(.map-object--focused) {
   opacity: 0.35;
+}
+/* The focused alarm's object outside its alarm: a neutral ring, never a status colour. */
+.site-map .map-object--focused {
+  outline: 2px solid color-mix(in oklab, var(--fg) 70%, transparent);
+  outline-offset: 6px;
 }
 
 .site-map .leaflet-tooltip {

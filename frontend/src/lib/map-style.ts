@@ -44,8 +44,19 @@ export const objectIcon: Record<ObjectClass, DivIcon> = {
   unknown: objectDivIcon("unknown", 12),
 }
 
-function objectDivIcon(objectClass: ObjectClass, size: number): DivIcon {
-  return new DivIcon({ className: `map-object map-object--${objectClass}`, html: "", iconSize: [size, size] })
+// The object a focused alarm is about, outside that alarm's life (before it opens, after it closes): the same shape
+// plus a neutral ring (CSS). Its own constant set, since a changed className is a new layer, not an update.
+export const focusedObjectIcon: Record<ObjectClass, DivIcon> = {
+  drone: objectDivIcon("drone", 12, true),
+  person: objectDivIcon("person", 12, true),
+  vehicle: objectDivIcon("vehicle", 12, true),
+  bird: objectDivIcon("bird", 6, true),
+  unknown: objectDivIcon("unknown", 12, true),
+}
+
+function objectDivIcon(objectClass: ObjectClass, size: number, focused = false): DivIcon {
+  const className = `map-object map-object--${objectClass}${focused ? " map-object--focused" : ""}`
+  return new DivIcon({ className, html: "", iconSize: [size, size] })
 }
 
 // An alarmed object: its alarm's number in a disc, solid red until acknowledged, then a red outline; `ring` while its

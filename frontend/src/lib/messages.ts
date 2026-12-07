@@ -17,6 +17,7 @@ export const messages = {
     unavailable: "The site map could not be loaded.",
     buffer: (zone: string, metres: number) => `${zone}: ${metres} m buffer`,
     object: (objectClass: string, sensors: string[]) => `${objectClass} · seen by ${sensors.join(", ")}`,
+    alarmTarget: (n: number) => `Alarm ${n}`,
     sensor: (id: string, state: "booting" | "silent" | null) => (state === null ? id : `${id} · ${state}`),
   },
   connection: {

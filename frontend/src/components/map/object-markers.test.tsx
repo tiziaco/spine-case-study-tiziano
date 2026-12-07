@@ -70,6 +70,8 @@ const show = (props: Partial<Props> = {}) =>
       labels={new Map()}
       nextAlarmId={null}
       highlightedAlarmId={null}
+      focusedObjectId={null}
+      focusedLabel={null}
       atMs={AT}
       onHighlight={() => {}}
       {...props}
@@ -148,9 +150,43 @@ it("clears the highlight when a hovered pin goes away", () => {
       labels={new Map([["a4", 4], ["a5", 5]])}
       nextAlarmId="a4"
       highlightedAlarmId="a4"
+      focusedObjectId={null}
+      focusedLabel={null}
       atMs={AT}
       onHighlight={onHighlight}
     />,
   )
   expect(onHighlight).toHaveBeenLastCalledWith(null)
+})
+
+it("rings and labels the focused object before its alarm opens, and never fades it", () => {
+  show({ focusedObjectId: drone.id, focusedLabel: 4 })
+  const [droneMarker, personMarker] = screen.getAllByTestId("marker")
+  expect(droneMarker).toHaveAttribute("data-icon", "map-object map-object--drone map-object--focused")
+  expect(droneMarker.dataset.icon).not.toContain("alarm-pin")
+  expect(personMarker).toHaveAttribute("data-icon", "map-object map-object--person")
+  const tip = screen.getByText(messages.map.alarmTarget(4))
+  expect(tip).toHaveAttribute("data-permanent", "true")
+})
+
+it("draws the focused object without a label when its number is unknown", () => {
+  show({ focusedObjectId: drone.id, focusedLabel: null })
+  expect(screen.getAllByTestId("marker")[0].dataset.icon).toContain("map-object--focused")
+  expect(screen.queryByText(/^Alarm /)).not.toBeInTheDocument()
+})
+
+it("rings a focused object that is pinned for another alarm", () => {
+  // The pin is alarm 5 (the person's); alarm 4 is focused and shows the person.
+  pinned({ focusedObjectId: person.id, focusedLabel: 4 })
+  const [dronePin, personPin] = screen.getAllByTestId("marker")
+  expect(personPin.dataset.icon).toContain("alarm-pin--ring")
+  expect(dronePin.dataset.icon).not.toContain("alarm-pin--ring")
+  expect(screen.getAllByTestId("tooltip")[1]).toHaveAttribute("data-permanent", "true")
+})
+
+it("draws objects as before with nothing focused", () => {
+  show()
+  const [droneMarker] = screen.getAllByTestId("marker")
+  expect(droneMarker.dataset.icon).not.toContain("focused")
+  screen.getAllByTestId("tooltip").forEach((tip) => expect(tip).not.toHaveAttribute("data-permanent"))
 })

@@ -2,7 +2,7 @@ import { Marker, Tooltip } from "react-leaflet"
 
 import type { AlarmLabels, AlarmMark } from "@/lib/api/alarms"
 import type { PictureObject } from "@/lib/api/picture"
-import { objectIcon } from "@/lib/map-style"
+import { focusedObjectIcon, objectIcon } from "@/lib/map-style"
 import { messages } from "@/lib/messages"
 
 import { AlarmPin } from "./alarm-pin"
@@ -13,17 +13,20 @@ type ObjectMarkersProps = {
   labels: AlarmLabels
   nextAlarmId: string | null // the Next up alarm
   highlightedAlarmId: string | null
+  focusedObjectId: string | null // the object of the focused alarm, in the picture on screen
+  focusedLabel: number | null // the focused alarm's number
   atMs: number | null // the clock of the picture on screen
   onHighlight: (alarmId: string | null) => void
 }
 
 // Keyed by id: a new position moves the existing marker (setLatLng) instead of remounting it.
 // `alarmed` comes from the alarm list, so the map and the list are drawn from the same records.
-export function ObjectMarkers({ objects, alarmed, labels, nextAlarmId, highlightedAlarmId, atMs, onHighlight }: ObjectMarkersProps) {
+export function ObjectMarkers({ objects, alarmed, labels, nextAlarmId, highlightedAlarmId, focusedObjectId, focusedLabel, atMs, onHighlight }: ObjectMarkersProps) {
   return objects.map((object) => {
     const mark = alarmed.get(object.id)
     if (mark) {
-      const highlighted = mark.alarm.id === highlightedAlarmId
+      // Ringed and labelled when its own alarm is focused, or when it is the focused alarm's object (pinned for another).
+      const highlighted = mark.alarm.id === highlightedAlarmId || object.id === focusedObjectId
       return (
         <AlarmPin
           key={object.id}
@@ -35,6 +38,18 @@ export function ObjectMarkers({ objects, alarmed, labels, nextAlarmId, highlight
           atMs={atMs}
           onHighlight={onHighlight}
         />
+      )
+    }
+    if (object.id === focusedObjectId) {
+      // No mark: the focused alarm is not open here. Own key, so the ring (a className) is a new layer.
+      return (
+        <Marker key={`${object.id}-focused`} position={[object.lat, object.lon]} icon={focusedObjectIcon[object.object_class]}>
+          {focusedLabel !== null && (
+            <Tooltip permanent direction="top" offset={[0, -14]}>
+              {messages.map.alarmTarget(focusedLabel)}
+            </Tooltip>
+          )}
+        </Marker>
       )
     }
     return (

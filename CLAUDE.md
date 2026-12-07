@@ -10,7 +10,7 @@ A hiring case study ("Live site picture", task in `BRIEF.md`): a service that co
 
 | File | Read it for |
 |---|---|
-| `DECISIONS.md` | Business-logic decisions (one entry per open point), a short system summary, **What I did not verify** (a required hand-in section) |
+| `DECISIONS.md` | The reviewer's file: a summary table, one short entry per open point (decision, why, cost) in data-flow order, a short system summary, **What I did not verify** (a required hand-in section). Keep entries short; the rules go in the docs below |
 | `docs/architecture.md` | Pipeline stages, state, API endpoints, SSE events, connection flow and its known gap, planned layout |
 | `docs/data-notes.md` | Data issues `#1`–`#13` and the intrusion table with the 8 alarms the end-to-end test expects |
 | `docs/backend-patterns.md` | Backend structure, layering rules, ticker/broadcaster/session code patterns |

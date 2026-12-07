@@ -45,7 +45,7 @@ cd frontend && npm run dev                                                      
 
 In development the Next.js dev server rewrites `/api` to the backend, so the browser uses the same relative URLs as in the Docker build.
 
-`python3 replay_server.py --speed 10` (or `make dev SPEED=10`) plays the feed ten times faster. With Docker: `REPLAY_SPEED=10 docker compose up`.
+`python3 replay_server.py --speed 10` (or `make dev SPEED=10`) plays the feed ten times faster. With Docker: `make up SPEED=10` (or `REPLAY_SPEED=10 docker compose up`).
 
 ## Documents
 

@@ -6,7 +6,7 @@
 # The root venv (profiling notebook) must not leak into backend/'s own uv project.
 unexport VIRTUAL_ENV
 
-# Replay speed for `make dev` / `make dev-replay`, e.g. `make dev SPEED=10`.
+# Replay speed for `make dev`, `make dev-replay` and `make up`, e.g. `make up SPEED=10`.
 SPEED ?= 1
 
 help: ## List the targets
@@ -65,8 +65,8 @@ check: lint test build ## Everything: lint, tests, export build
 
 # --- Docker ----------------------------------------------------------------
 
-up: ## Build and start replay + app on http://localhost:8000
-	docker compose up --build
+up: ## Build and start replay + app on http://localhost:8000 (SPEED=10 for a 10x run)
+	REPLAY_SPEED=$(SPEED) docker compose up --build
 
 down: ## Stop the containers (keeps alarms and acks)
 	docker compose down

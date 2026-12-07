@@ -41,7 +41,7 @@ make test                     # pytest + vitest;  single test: cd backend && uv 
 make lint                     # ruff check/format --check + eslint + tsc;  `make format` auto-fixes backend
 make build                    # next build: the real check that static export works
 make check                    # lint + test + build
-make up / make reset          # docker compose up --build / down -v (wipes the SQLite volume)
+make up / make reset          # docker compose up --build (SPEED=10 for 10x) / down -v (wipes the SQLite volume)
 ```
 
 Tests: backend pytest + pytest-asyncio in `backend/tests/`; frontend Vitest + Testing Library (jsdom).

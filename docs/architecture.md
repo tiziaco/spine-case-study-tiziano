@@ -114,19 +114,23 @@ The build produces plain files; the screen itself runs only in the browser.
   since when and how long, then the ok ones. Hovering a row marks the sensor on the map. No acknowledgement: a
   sensor goes back to ok by itself. Always the live state; grey and "last known" while the connection banner shows.
 - **Alarm queue** (left column): *Next up* is the oldest unacknowledged alarm, open or closed, as a large card with
-  Acknowledge and Show on map; *Waiting* the other unacknowledged ones; *In hand* acknowledged and open; *Closed*
+  Acknowledge, Replay and Show on map, and "Seen by" chips (one per sensor of the alarm, filled while the sensor is
+  detecting the object now); *Waiting* the other unacknowledged ones; *In hand* acknowledged and open; *Closed*
   acknowledged and closed, folded, leaving 15 minutes of picture clock after it closed. A closed alarm shows its
   reason and time and can still be acknowledged. Each alarm has a number for this browser session (in opened
   order, never reused), shown on its row, its map pin and its timeline span. Stays live in review mode, so looking
-  at the past never hides a new alarm.
+  at the past never hides a new alarm. *Replay* (card and every row) puts the map in review 3 s before the alarm
+  opened and keeps that alarm selected while scrubbing; disabled for an alarm older than the saved pictures.
 - **Map:** zones (with holes and buffers drawn), sensors (the marker changes when one is booting or silent), live
   objects, neutral grey by shape; an alarmed object is a numbered red pin. Hovering a row highlights its pin and
-  dims the rest; hovering a pin highlights its row; Show on map flies to the object. Vector layers only, no tile
+  dims the rest; hovering a pin highlights its row; Show on map flies to the object. The alarm hovered or replayed is the map's focus: dashed lines run from the
+  sensors detecting its object (`fresh_sensors`, last 3 s) to it, live or at `T`, and the object stays labelled
+  "Alarm N" outside its alarm. Vector layers only, no tile
   basemap: the site is offline.
 - **Timeline:** slider from `max(oldest_at_ms, live at_ms − 15 min)` to the live `at_ms`, with each alarm drawn
   above it as a numbered span (open red, closed grey, at most three lanes). *Live* mode follows SSE; dragging
   switches to *review* mode (blue: the mode pill, a frame round the map, the review bar) and renders
-  `GET /api/snapshot?at=T`. One click (*Live*, or *Back to live*) returns to live.
+  `GET /api/snapshot?at=T`; Replay enters it too, with the alarm kept. One click (*Live*, or *Back to live*) returns to live.
 - **Themes:** dark, light or the system's, from one set of design tokens. Colour only for meaning: red an alarm to
   act on, amber degraded (connection, sensors; the map is hatched while the connection banner shows), blue the
   past, green live.

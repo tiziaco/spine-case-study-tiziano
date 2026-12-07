@@ -459,7 +459,8 @@ show the states at `T`.
 
 ```tsx
 // components/screen/operator-screen.tsx
-const [reviewAtMs, setReviewAtMs] = useState<number | null>(null)   // null = live
+const [review, setReview] = useState<Review | null>(null)          // null = live; { atMs, alarmId }
+const reviewAtMs = review?.atMs ?? null
 const live = usePicture({ enabled: stream.status !== "connecting" })
 const snapshot = useSnapshot(reviewAtMs)
 const shown = reviewAtMs === null ? live.data : snapshot.data       // in review, never the live picture
@@ -473,6 +474,15 @@ const alarmed = useMemo(
 - **Review** (`T`): dragging the timeline sets `T`; the map renders the saved picture at `T`. Two queries run: the
   live one keeps updating from SSE (the queue's durations and the slider's right end read it, and "back to
   live" is instant), and the snapshot. With no frame yet the map is empty, never the live picture.
+- **The review state** is `review: { atMs, alarmId } | null` (`Review`, `lib/highlight.ts`). `alarmId` is the
+  alarm being replayed, or `null` when review came from dragging. The timeline's `onReview(atMs)` keeps the current
+  `alarmId`; going live (`onReview(null)`, *Back to live*, the *Live* button, a thumb released at the right end)
+  clears both, so a selection cannot outlive review and lines never show in live for an alarm nobody points at.
+- **Replay** (the history icon on the Next up card and on every queue row) sets both: `T = replayStart(alarm,
+  range)` (`lib/api/alarms.ts`), 3 s before `opened_at_ms`, clamped to the left end, `null` when the alarm opened
+  before it. From review it jumps to that alarm's start and selects it. It cannot race the slider: Base UI commits
+  a keyboard move at once (no pending send) and a drag holds the pointer. The review bar then reads "Replaying alarm
+  N" before the picture text.
 - **Review is blue**: the mode pill reads REVIEW and `T`, the map gets a blue frame, the review bar is blue.
 - The **alarm queue stays live in both modes**: reviewing the past must not hide a new alarm. The connection
   banner and the sensors pill keep their rules: they report on the live side.
@@ -583,7 +593,8 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 
 The screen owns the alarm list: it calls `useAlarms` (enabled like the picture, once the stream is open) and
 passes the data down, to the queue and, through `alarmedObjects`, to the map. Two callers would be two owners.
-It also owns the two bits of UI state the queue and the map share: the highlight and the map focus request.
+It also owns the UI state the queue and the map share: the highlight, the review state (with the replayed alarm) and
+the map focus request.
 
 ```tsx
 // components/screen/operator-screen.tsx
@@ -593,7 +604,8 @@ const groups = alarms.data && queueGroups(alarms.data, live.data?.at_ms ?? null)
 const [highlight, setHighlight] = useState<Highlight>(null)      // { kind: "alarm" | "sensor", id } | null
 const [focus, setFocus] = useState<MapFocusRequest | null>(null) // Show on map: { lat, lon, seq }
 // <AlarmQueue groups={groups} labels={labels} highlightedAlarmId=… onHighlight=… onShowOnMap={showOnMap} />
-// <SiteMap … alarmed={alarmed} labels={labels} nextAlarmId={groups?.next?.id ?? null} highlight={highlight} focus={focus} />
+// <SiteMap … alarmed={alarmed} labels={labels} nextAlarmId={groups?.next?.id ?? null} onHighlight={setHighlight} focus={focus}
+//          focusedAlarmId={focusedId} focusedObject={objectOf(focusedAlarm, shown)} highlightedSensorId=… />
 ```
 
 ### Alarm queue
@@ -601,8 +613,8 @@ const [focus, setFocus] = useState<MapFocusRequest | null>(null) // Show on map:
 Alarms are a work queue (`components/alarms/`):
 
 - **Next up** (`NextUpCard`): the oldest unacknowledged alarm, open or closed, large: number badge, zone, class and
-  entered time, duration to the live picture clock, the sensors, a 44 px *Acknowledge* and a 44 px *Show on map*
-  icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
+  entered time, duration to the live picture clock, the seen-by chips, then a 44 px *Acknowledge*, a 44 px *Replay*
+  and a 44 px *Show on map* icon button (shadcn Tooltip). The card itself is not clickable: an Acknowledge button in a clickable card invites
   misclicks. A closed Next up shows its close reason and time, and its duration stops at the close. No shortcut.
   The queue keys the card by alarm, and a new card ignores *Acknowledge* for `ARM_MS` (500 ms, wall clock: it is
   about the hand, not the picture), so the second click of a double-click cannot acknowledge the next alarm unseen.
@@ -617,8 +629,19 @@ Alarms are a work queue (`components/alarms/`):
   rendering" pattern: `assignLabels(labels, alarms)` runs during render and, only when it returns a new map,
   `setLabels(next)`; React re-renders at once, before the browser paints, and no effect runs a frame late.
   `assignLabels` returns the same map when nothing is new, so this settles in one pass.
+- **Replay** (`ReplayButton`, lucide `History`): on the card, between *Acknowledge* and *Show on map*, and small
+  and muted on every row. Pressed (`aria-pressed`, neutral fill) while its alarm is the replayed one. With no
+  `replayStart` it is disabled with the tooltip "Older than the 15 minutes kept"; it uses Base UI
+  `focusableWhenDisabled` (`aria-disabled`, not `disabled`), because `buttonVariants` sets
+  `disabled:pointer-events-none`, which would kill the hover and the tooltip. A row keeps its duration and time on
+  one line (`whitespace-nowrap`); the zone name truncates, and the time wraps to the next line as one unit.
+- **Seen by chips** (`SeenByChips`, Next up card only): one per sensor in `alarm.sensors`, in id order. Live: filled
+  while the sensor is in `fresh_sensors` of the alarm's object in the live picture (`objectOf(alarm, picture)`),
+  outline otherwise; the state is in the accessible name. In review they are plain: T is answered by the map.
 - **Highlight**: hovering or focusing a row or the card sets `{ kind: "alarm", id }`; its pin gets a ring and its
-  label, and every other object and pin dims. Hovering a pin highlights its row. A sensors-popover row sets
+  label, and every other object and pin dims. `Highlight` stays hover/focus only. What the map and the queue follow
+  is `focusedAlarmId(highlight, review)` (`lib/highlight.ts`): the hovered alarm, else the replayed one. A sensor
+  highlight leaves the alarm slot empty, so the replay still shows. Hovering a pin highlights its row. A sensors-popover row sets
   `{ kind: "sensor", id }`. Each of these uses `useHighlightWhileActive(id, onHighlight)` (`lib/highlight.ts`), not
   bare mouseenter/leave: an element that unmounts or changes alarm under the pointer gets no mouseleave, so the hook
   reports the id it shows now and clears it on unmount (the popover closed with Escape, a pin whose object left,
@@ -678,6 +701,19 @@ react-leaflet on Leaflet.
   only when the look changes. The Next up pin and the highlighted one keep their label above them ("person 10 s");
   the others show it on hover. Leaflet fixes a tooltip's `permanent` when it creates it, so the two kinds are two
   `Tooltip`s with different keys. A closed alarm marks nothing.
+- **The focused alarm and object.** `SiteMap` takes `focusedAlarmId` (hover, else replay) and `focusedObject` (the
+  object of the picture on screen with the alarm's `object_id`, or `null`). The pin ring and label, and the fading
+  of other objects, follow the focused alarm. A focused object that is not a pin in the picture on screen (in review
+  before `opened_at_ms`; after `closed_at_ms`, e.g. a closed Next up still tracked) keeps its grey shape
+  (`map-object--focused`), is never faded, gets a neutral ring and the permanent label "Alarm N"; from
+  `opened_at_ms` it is the red pin. If the object is a pin for another alarm (one object, two zones) the ring and
+  label still go on it.
+- **Sensor lines** (`SensorLines`, under the objects, above zones): for each sensor in the focused object's
+  `fresh_sensors` (the sensors with a track updated in the last 3 s, so a sensor that stopped reporting drops out
+  second by second in replay), a dashed neutral line (`map-sensor-line`, `--fg-muted`, non-interactive) from the
+  sensor's site position to the object. The key is `${alarmId}:${sensorId}` and the class never changes, so the
+  points update in place every second. No focused object, no lines. `SensorMarkers` takes `highlightedIds`: every
+  sensor with a line gets the highlight ring, plus the popover's hovered sensor.
 - **Show on map** (`MapFocus`, inside the `MapContainer`): flies to the object in the picture on screen, or to the
   alarm's own `lat`/`lon` when the object is not there (lost, or not yet there at `T`), zooming in to 18 unless
   already closer. Each request carries a new `seq`, so the same place can be asked for twice.
@@ -745,13 +781,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <QueryProvider>
-        {children}
-        <Toaster />
+        <TooltipProvider delay={300}>
+          {children}
+          <Toaster />
+        </TooltipProvider>
       </QueryProvider>
     </ThemeProvider>
   )
 }
 ```
+
+- `TooltipProvider` (from `components/ui/tooltip.tsx`) sets `delay={300}`: Base UI's default is 600 ms, which is
+  slow for icon buttons, and the shadcn provider's 0 flashes on a pass-over. Adjacent tooltips then open at once.
 
 ### Theme and tokens
 

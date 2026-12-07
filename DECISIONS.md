@@ -158,9 +158,12 @@ Domain:
 - **A restart during an intrusion.** Simulated by cutting the recording, not by restarting the running system. I did not measure how long the backend takes to come back. An intruder who leaves during the downtime leaves an "interrupted" alarm and no record of leaving. The recording has no feed gap, so the timeline across one is untested.
 - **The spring clock change, and the browser's zone data.** The recording has only the autumn change. In spring an hour is skipped (01:59:59 to 03:00:00); the same display should handle it, untested. Local times are formatted by the browser, so an old browser on an offline site could apply out-of-date zone rules. Not checked.
 - **A feed that starts over.** If the replay server restarts, the same 20 minutes play again and the picture clock goes back 20 minutes. Alarms from the first run then carry times ahead of the clock, and a closed, acknowledged one stays in the list longer than 15 minutes. Saved pictures from the first run sit ahead of the clock too. I did not handle this, because a real feed does not go back in time. `docker compose down -v` clears the first run (see the README).
+- **One object in two zones, on screen.** The focused object keeps its ring and "Alarm N" label when it is the pin of another alarm at that second. A unit test covers it; the recording has no such case, so I did not see it in the browser.
+- **Replay during a reconnect or a feed gap.** Replay and the sensor lines were not tried while the live feed was reconnecting, or when the saved picture nearest `T` is older than `T`. The review bar names such a picture, but I did not check the lines or the chips there.
 - **Load beyond this site.** Tested at ~50 msg/s and with `--speed 10`. More sensors or a busier site is untested.
 
 Site and infrastructure:
 
 - **Server clock on an offline site.** `acked_at` is the server's wall clock and is the audit record. Without internet NTP the server has to sync to a site time source (the towers already have a PTP grandmaster). Not checked.
 - **Operator identity.** There is no login: the UI opens as a fixed demo user (`lib/operator.ts`), and the backend trusts the name sent with each ack. A real site needs authentication that works offline (local accounts or an on-site identity provider), with the operator taken from the session.
+- **Browsers and input.** The replay, chips, sensor lines and tooltips were checked in Chromium only, with a mouse and the keyboard. Firefox, Safari and touch input (a two-finger drag, then Replay) were not tried.

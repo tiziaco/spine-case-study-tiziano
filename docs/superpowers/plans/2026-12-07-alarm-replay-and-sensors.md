@@ -169,6 +169,10 @@ git commit -m "feat(frontend): review state, focused alarm and replay start"
 
 ### Task 3: Review state holds the replayed alarm; review bar names it; the slider yields to an outside T
 
+> **Amended (spec D7):** the `timeline-bar.tsx` change, the "drops a pending send" test and the `sent` ref below were
+> superseded. Base UI commits a keyboard move at once, so Replay cannot race the slider. Task 3 instead added
+> `timeline-bar-keyboard.test.tsx`, which pins that a keyboard move sends at once. The rest of this task is historical.
+
 **Files:**
 - Modify: `frontend/src/components/screen/operator-screen.tsx`
 - Modify: `frontend/src/components/timeline/review-bar.tsx`

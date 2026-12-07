@@ -39,12 +39,13 @@ export function ReviewBar({ reviewAtMs, picture, loading, failed, replayingLabel
 
   return (
     <div className="flex items-center gap-3 rounded-md border border-review bg-surface px-3 py-2 text-sm text-fg shadow-md">
-      <span className="shrink-0 rounded-full bg-review/15 px-2 py-0.5 text-xs font-semibold tracking-[0.1em] text-review uppercase">
-        {review.tag}
-      </span>
-      <p role="status" className="grow">
-        {parts.join(" · ")}
-      </p>
+      {/* The tag is inside the status so "Review" is announced with the text, which does not repeat it. */}
+      <div role="status" className="flex grow items-center gap-3">
+        <span className="shrink-0 rounded-full bg-review/15 px-2 py-0.5 text-xs font-semibold tracking-[0.1em] text-review uppercase">
+          {review.tag}
+        </span>
+        <p>{parts.join(" · ")}</p>
+      </div>
       <Button size="sm" className="bg-review text-bg hover:bg-review/85" onClick={onBackToLive}>
         {review.backToLive}
       </Button>

@@ -505,7 +505,8 @@ const alarmed = useMemo(
 - **The review bar** (blue, across the top of the map, with a blue frame around it) names the picture on screen
   and holds the one "Back to live" button: the save at `T` and how long ago on the picture clock; a save older than
   `T` (a feed gap) with both times; no save at or before `T` (`at_ms: null`); the first read in flight; the next
-  frame loading (`isPlaceholderData`); a failed read.
+  frame loading (`isPlaceholderData`); a failed read. The REVIEW tag says the mode once and the text does not repeat
+  it; the status region (`role="status"`) wraps both, so the tag is announced with the text.
 - A snapshot never changes once saved: it is what the system knew at that second, and late data does not
   rewrite it. That is why past snapshots are cached for good.
 - **Marking at T**, from the alarm list: an object is alarmed when its alarm has `opened_at_ms ≤ T` and
@@ -631,9 +632,10 @@ Alarms are a work queue (`components/alarms/`):
   `assignLabels` returns the same map when nothing is new, so this settles in one pass.
 - **Replay** (`ReplayButton`, lucide `History`): on the card, between *Acknowledge* and *Show on map*, and small
   and muted on every row. Pressed (`aria-pressed`, neutral fill) while its alarm is the replayed one. With no
-  `replayStart` it is disabled with the tooltip "Older than the 15 minutes kept"; it uses Base UI
+  `replayStart` it is disabled with the tooltip "No saved pictures from when it opened"; it uses Base UI
   `focusableWhenDisabled` (`aria-disabled`, not `disabled`), because `buttonVariants` sets
-  `disabled:pointer-events-none`, which would kill the hover and the tooltip. A row keeps its duration and time on
+  `disabled:pointer-events-none`, which would kill the hover and the tooltip. Since it still takes hover,
+  `aria-disabled:` classes undo the variant's hover background, so a disabled button looks the same on hover. A row keeps its duration and time on
   one line (`whitespace-nowrap`); the zone name truncates, and the time wraps to the next line as one unit.
 - **Seen by chips** (`SeenByChips`, Next up card only): one per sensor in `alarm.sensors`, in id order. Live: filled
   while the sensor is in `fresh_sensors` of the alarm's object in the live picture (`objectOf(alarm, picture)`),

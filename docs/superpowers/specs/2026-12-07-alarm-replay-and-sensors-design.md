@@ -121,14 +121,17 @@ The candidate walks through this code in an interview: small, explainable pieces
    - otherwise `max(opened_at_ms − 3000, range.fromMs)`.
    `opened_at_ms` is a whole second, so T is too unless clamped to `fromMs` (also whole: saves are on whole
    seconds); round to the second anyway, like the slider.
-6. **Disabled:** the button is disabled when `replayStart` is `null`, with a tooltip "Older than the 15 minutes
-   kept" (copy in `messages.ts`). Because `disabled:pointer-events-none` kills hover, use Base UI's
+6. **Disabled:** the button is disabled when `replayStart` is `null`, with a tooltip "No saved pictures from when
+   it opened" (copy in `messages.ts`; true whether the alarm is past the 15 minutes kept or its pictures were lost in a
+   backend restart, since saved pictures live in memory). Because `disabled:pointer-events-none` kills hover, use Base UI's
    `focusableWhenDisabled` plus a class override (or `aria-disabled` with a no-op click); builder's call, but the
    reason must show on hover and on keyboard focus.
 7. **Replay while already reviewing** another or the same alarm: jumps to that alarm's start and selects it. The
    queue stays live in review (unchanged): Ack still works. Replay cannot race the slider: Base UI commits a keyboard move at once (no pending send), and a drag holds the pointer.
-8. **Review bar** names the selection: "Replaying alarm N" next to the REVIEW tag, before the existing picture text.
-   Back to live unchanged.
+8. **Review bar** names the selection: "Replaying alarm N" next to the REVIEW tag, before the picture text.
+   Back to live unchanged. Amended after the build: the picture text no longer starts with "Review · " (the tag says
+   it once; the tag is inside the status region, so it is still announced), so the bar reads
+   "REVIEW | Replaying alarm N · Picture from … · … ago".
 9. **The focused object before / after its alarm** (kept on purpose): in either mode, when the focused object is not
     an alarm pin in the picture on screen (in review before `opened_at_ms`; live or review after `closed_at_ms`, e.g.
     a closed Next up whose object is still tracked), it keeps its grey class shape, is never faded, gets a neutral
@@ -185,8 +188,8 @@ The candidate walks through this code in an interview: small, explainable pieces
 
 ## Copy (all in `lib/messages.ts`)
 
-`alarms.replay` "Replay", `alarms.replayAlarm(n)` "Replay alarm n", `alarms.replayUnavailable` "Older than the 15
-minutes kept", `alarms.seenByCaption` "Seen by", chip accessible names (`alarms.sensorChip(id, detecting)`: "· detecting" /
+`alarms.replay` "Replay", `alarms.replayAlarm(n)` "Replay alarm n", `alarms.replayUnavailable` "No saved pictures
+from when it opened", `alarms.seenByCaption` "Seen by", chip accessible names (`alarms.sensorChip(id, detecting)`: "· detecting" /
 "· saw it"), `review.replaying(n)` "Replaying alarm n", `map.alarmTarget(n)` "Alarm n".
 Exact wording is the builder's, within these meanings.
 

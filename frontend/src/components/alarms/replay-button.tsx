@@ -17,6 +17,11 @@ type ReplayButtonProps = {
 // The outline and ghost variants' hover and dark classes would grey it: each is overridden.
 const PRESSED = "border-fg-muted bg-line text-fg hover:bg-line hover:text-fg dark:border-fg-muted dark:bg-line dark:hover:bg-line"
 
+// Disabled, the button still takes hover (for its tooltip), so the variant's hover background is undone: dimmed,
+// transparent, and the same on hover. The aria-disabled selector outranks the variant's hover and dark classes.
+const INERT =
+  "aria-disabled:opacity-50 aria-disabled:bg-transparent aria-disabled:hover:bg-transparent dark:aria-disabled:bg-transparent dark:aria-disabled:hover:bg-transparent"
+
 // Review from 3 s before the alarm opened. With no saved picture to start from it is disabled, but stays focusable
 // and hoverable (Base UI's focusableWhenDisabled: aria-disabled, not the disabled attribute, so hover still reaches
 // the tooltip), and the tooltip says why.
@@ -29,8 +34,8 @@ export function ReplayButton({ label, startMs, pressed, size, onReplay }: Replay
             variant={size === "lg" ? "outline" : "ghost"}
             size="icon"
             className={cn(
-              size === "lg" ? "size-11" : "size-7.5 text-fg-muted",
-              "aria-disabled:opacity-50",
+              size === "lg" ? "size-11" : "size-7.5 text-fg-muted aria-disabled:hover:text-fg-muted",
+              INERT,
               pressed && PRESSED,
             )}
             aria-label={messages.alarms.replayAlarm(label)}

@@ -41,7 +41,7 @@ export const messages = {
     showOnMap: "Show on map",
     replay: "Replay",
     replayAlarm: (n: number) => `Replay alarm ${n}`,
-    replayUnavailable: "Older than the 15 minutes kept",
+    replayUnavailable: "No saved pictures from when it opened", // past the 15 minutes kept, or lost in a restart
     label: (n: number) => `Alarm ${n}`,
     entered: (objectClass: string, time: string) => `${objectClass} · entered ${time}`,
     seenByCaption: "Seen by",
@@ -78,13 +78,13 @@ export const messages = {
   review: {
     tag: "Review",
     backToLive: "Back to live",
-    at: (time: string) => `Review · picture from ${time}`,
+    at: (time: string) => `Picture from ${time}`, // the tag says "Review"
     ago: (duration: string) => `${duration} ago`,
     gap: (time: string) => `none saved at ${time}`,
-    none: (time: string) => `Review · no picture saved for ${time}`,
-    loading: (time: string) => `Review · loading ${time}…`,
+    none: (time: string) => `No picture saved for ${time}`,
+    loading: (time: string) => `Loading ${time}…`,
     loadingNext: "Loading…",
     replaying: (n: number) => `Replaying alarm ${n}`,
-    failed: (time: string) => `Review · the picture for ${time} could not be loaded`,
+    failed: (time: string) => `The picture for ${time} could not be loaded`,
   },
 } as const

@@ -293,7 +293,7 @@ describe("OperatorScreen", () => {
     review(s(140))
     expect(useSnapshot).toHaveBeenLastCalledWith(s(140))
     expect(screen.getByTestId("site-map")).toHaveTextContent("1 objects")
-    expect(screen.getByRole("status")).toHaveTextContent("Review · picture from 02:52:20 GMT+2 · 9 min 20 s ago")
+    expect(screen.getByRole("status")).toHaveTextContent("Picture from 02:52:20 GMT+2 · 9 min 20 s ago")
     fireEvent.click(screen.getByRole("button", { name: messages.review.backToLive }))
     expect(useSnapshot).toHaveBeenLastCalledWith(null)
     expect(screen.getByTestId("site-map")).toHaveTextContent("2 objects")

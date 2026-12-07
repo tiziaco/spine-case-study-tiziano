@@ -27,22 +27,25 @@ const show = (props: Partial<Parameters<typeof ReviewBar>[0]>) =>
 
 describe("ReviewBar", () => {
   it.each([
-    ["a save at T", {}, "Review · picture from 02:52:11 GMT+2 · 8 min 18 s ago"],
-    ["a save older than T", { reviewAtMs: LATER }, "Review · picture from 02:52:11 GMT+2 · none saved at 02:53:40 GMT+2"],
-    ["no save at or before T", { picture: frame(null) }, "Review · no picture saved for 02:52:11 GMT+2"],
-    ["the first read in flight", { picture: undefined }, "Review · loading 02:52:11 GMT+2…"],
-    ["the next frame loading", { reviewAtMs: LATER, loading: true }, "Review · picture from 02:52:11 GMT+2 · 8 min 18 s ago · Loading…"],
-    ["the next frame loading over an empty one", { picture: frame(null), loading: true }, "Review · loading 02:52:11 GMT+2…"],
-    ["a failed read", { picture: undefined, failed: true }, "Review · the picture for 02:52:11 GMT+2 could not be loaded"],
-    ["no live clock", { liveAtMs: null }, "Review · picture from 02:52:11 GMT+2"],
+    ["a save at T", {}, "Picture from 02:52:11 GMT+2 · 8 min 18 s ago"],
+    ["a save older than T", { reviewAtMs: LATER }, "Picture from 02:52:11 GMT+2 · none saved at 02:53:40 GMT+2"],
+    ["no save at or before T", { picture: frame(null) }, "No picture saved for 02:52:11 GMT+2"],
+    ["the first read in flight", { picture: undefined }, "Loading 02:52:11 GMT+2…"],
+    ["the next frame loading", { reviewAtMs: LATER, loading: true }, "Picture from 02:52:11 GMT+2 · 8 min 18 s ago · Loading…"],
+    ["the next frame loading over an empty one", { picture: frame(null), loading: true }, "Loading 02:52:11 GMT+2…"],
+    ["a failed read", { picture: undefined, failed: true }, "The picture for 02:52:11 GMT+2 could not be loaded"],
+    ["no live clock", { liveAtMs: null }, "Picture from 02:52:11 GMT+2"],
   ])("%s", (_name, props, text) => {
     show(props)
-    expect(screen.getByRole("status").textContent).toBe(text)
+    // The tag says "Review" once, inside the status so it is announced; the text does not repeat it.
+    const status = screen.getByRole("status")
+    expect(status.firstElementChild?.textContent).toBe(messages.review.tag)
+    expect(status.lastElementChild?.textContent).toBe(text)
   })
   it("names the replayed alarm before the picture", () => {
     show({ replayingLabel: 4 })
-    expect(screen.getByRole("status")).toHaveTextContent(
-      `${messages.review.replaying(4)} · ${messages.review.at("02:52:11 GMT+2")}`,
+    expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
+      "Replaying alarm 4 · Picture from 02:52:11 GMT+2 · 8 min 18 s ago",
     )
   })
   it("names no alarm when review was entered by dragging", () => {

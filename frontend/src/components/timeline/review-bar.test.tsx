@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
 import type { Picture } from "@/lib/api/picture"
+import { messages } from "@/lib/messages"
 import { ReviewBar } from "./review-bar"
 
 const T0 = 1_792_889_400_000
@@ -16,6 +17,7 @@ const show = (props: Partial<Parameters<typeof ReviewBar>[0]>) =>
       picture={frame(T)}
       loading={false}
       failed={false}
+      replayingLabel={null}
       liveAtMs={T0 + 629_000}
       timeZone="Europe/Berlin"
       onBackToLive={onBackToLive}
@@ -36,6 +38,16 @@ describe("ReviewBar", () => {
   ])("%s", (_name, props, text) => {
     show(props)
     expect(screen.getByRole("status").textContent).toBe(text)
+  })
+  it("names the replayed alarm before the picture", () => {
+    show({ replayingLabel: 4 })
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `${messages.review.replaying(4)} · ${messages.review.at("02:52:11 GMT+2")}`,
+    )
+  })
+  it("names no alarm when review was entered by dragging", () => {
+    show({ replayingLabel: null })
+    expect(screen.getByRole("status")).not.toHaveTextContent(messages.review.replaying(4))
   })
   it("is framed in the review blue", () => {
     show({})

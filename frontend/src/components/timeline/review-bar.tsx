@@ -8,6 +8,7 @@ type ReviewBarProps = {
   picture: Picture | undefined // the frame on screen
   loading: boolean // the frame is the previous one, the next is loading
   failed: boolean // the read for T failed
+  replayingLabel: number | null // the number of the alarm being replayed; null when review was entered by dragging
   liveAtMs: number | null // the live picture clock, for "ago"
   timeZone: string
   onBackToLive: () => void
@@ -15,7 +16,7 @@ type ReviewBarProps = {
 
 // Shown in review only. It names the picture on screen, which is older than T inside a feed gap, and holds the
 // one way back to live.
-export function ReviewBar({ reviewAtMs, picture, loading, failed, liveAtMs, timeZone, onBackToLive }: ReviewBarProps) {
+export function ReviewBar({ reviewAtMs, picture, loading, failed, replayingLabel, liveAtMs, timeZone, onBackToLive }: ReviewBarProps) {
   const time = (ms: number) => formatSiteTime(ms, timeZone)
   const { review } = messages
   let parts: string[]
@@ -33,6 +34,8 @@ export function ReviewBar({ reviewAtMs, picture, loading, failed, liveAtMs, time
   } else {
     parts = [review.at(time(picture.at_ms)), review.gap(time(reviewAtMs))] // a save older than T: a feed gap
   }
+
+  if (replayingLabel !== null) parts.unshift(review.replaying(replayingLabel))
 
   return (
     <div className="flex items-center gap-3 rounded-md border border-review bg-surface px-3 py-2 text-sm text-fg shadow-md">

@@ -79,6 +79,7 @@ export const messages = {
     none: (time: string) => `Review · no picture saved for ${time}`,
     loading: (time: string) => `Review · loading ${time}…`,
     loadingNext: "Loading…",
+    replaying: (n: number) => `Replaying alarm ${n}`,
     failed: (time: string) => `Review · the picture for ${time} could not be loaded`,
   },
 } as const

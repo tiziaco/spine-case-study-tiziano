@@ -126,9 +126,7 @@ The candidate walks through this code in an interview: small, explainable pieces
    `focusableWhenDisabled` plus a class override (or `aria-disabled` with a no-op click); builder's call, but the
    reason must show on hover and on keyboard focus.
 7. **Replay while already reviewing** another or the same alarm: jumps to that alarm's start and selects it. The
-   queue stays live in review (unchanged): Ack still works. A send the timeline still has pending (the 150 ms
-   debounce after a keyboard move) is dropped when T is set from outside the bar, so it never overrides the jump
-   (my call).
+   queue stays live in review (unchanged): Ack still works. Replay cannot race the slider: Base UI commits a keyboard move at once (no pending send), and a drag holds the pointer.
 8. **Review bar** names the selection: "Replaying alarm N" next to the REVIEW tag, before the existing picture text.
    Back to live unchanged.
 9. **The focused object before / after its alarm** (kept on purpose): in either mode, when the focused object is not

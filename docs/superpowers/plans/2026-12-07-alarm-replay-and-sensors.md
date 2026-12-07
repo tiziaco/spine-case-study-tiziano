@@ -27,7 +27,7 @@
 ## Review Focus
 
 1. **An alarm that opened 0–3 s after the timeline's left end** replays from the left end, not disabled; one that opened *before* the left end is disabled, and its reason ("Older than the 15 minutes kept") shows on hover and on keyboard focus. → Task 2 (`replayStart`), Task 4 (button).
-2. **A keyboard move on the slider, then Replay within 150 ms**: the jump wins; the slider's pending send is dropped and never takes T back. → Task 3.
+2. **A keyboard move on the slider, then Replay within 150 ms**: Replay cannot race the slider: Base UI commits a keyboard move at once (no pending send), and a drag holds the pointer. → Task 3 (`timeline-bar-keyboard.test.tsx`).
 3. **Hover vs. replay**: while replaying alarm A, hovering alarm B's row moves the ring, lines and sensor rings to B and back to A on leave; hovering a sensor in the popover keeps A's lines. → Task 2 (`focusedAlarmId`), Task 6 (screen).
 4. **The focused object is not in the picture on screen** (not created yet at T, lost, alarm left the list): no lines, no extra sensor rings, no error; the card's chips still list `alarm.sensors`. An object that is a pin for a *different* alarm still gets the ring and label. → Task 6, Task 7.
 5. **Leaving review by every path** (Back to live, the Live button, a thumb released at the right end) clears the selection: no pressed Replay, no ring without hover, no lines in live. → Task 3, Task 4.

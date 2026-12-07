@@ -23,7 +23,7 @@ import {
   useSnapshot,
 } from "@/lib/api/picture"
 import { useSite } from "@/lib/api/site"
-import type { Highlight } from "@/lib/highlight"
+import type { Highlight, Review } from "@/lib/highlight"
 import { messages } from "@/lib/messages"
 
 // One constant each, so an empty picture or list is not a new array every render.
@@ -47,7 +47,8 @@ export function OperatorScreen() {
   const siteRetrying = site.isPending && siteFailed
   const problem = useConnectionProblem(stream.status, stream.freshAt, siteRetrying)
   const connection = connectionState(stream.status, siteFailed, problem !== null)
-  const [reviewAtMs, setReviewAtMs] = useState<number | null>(null) // null = live
+  const [review, setReview] = useState<Review | null>(null) // null = live; alarmId set when it came from a Replay
+  const reviewAtMs = review?.atMs ?? null
   const live = usePicture({ enabled: stream.status !== "connecting" })
   const snapshot = useSnapshot(reviewAtMs)
   const shown = reviewAtMs === null ? live.data : snapshot.data // in review, never the live picture
@@ -139,12 +140,13 @@ export function OperatorScreen() {
               {reviewAtMs !== null && site.isSuccess && (
                 <ReviewBar
                   reviewAtMs={reviewAtMs}
+                  replayingLabel={review?.alarmId ? (labels.get(review.alarmId) ?? null) : null}
                   picture={snapshot.data}
                   loading={snapshot.isPlaceholderData}
                   failed={snapshot.isError}
                   liveAtMs={live.data?.at_ms ?? null}
                   timeZone={site.data.timezone}
-                  onBackToLive={() => setReviewAtMs(null)}
+                  onBackToLive={() => setReview(null)}
                 />
               )}
               <ConnectionBanner problem={problem} />
@@ -160,7 +162,7 @@ export function OperatorScreen() {
             spans={range === null ? NO_SPANS : alarmSpans(alarms.data ?? NO_ALARMS, range, labels)}
             reviewAtMs={reviewAtMs}
             timeZone={site.data.timezone}
-            onReview={setReviewAtMs}
+            onReview={(atMs) => setReview((prev) => (atMs === null ? null : { atMs, alarmId: prev?.alarmId ?? null }))}
           />
         )}
       </footer>

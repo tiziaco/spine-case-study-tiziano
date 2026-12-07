@@ -4,5 +4,3 @@ __pycache__/
 .ipynb_checkpoints/
 var/
 
-# UI screenshots for design work: local only (made by a Playwright script)
-docs/screenshots/
